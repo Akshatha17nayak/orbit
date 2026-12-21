@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}{{ bug.category }} · SecureFix{% endblock %}
+{% block content %}
+<p class="breadcrumb"><a href="/projects">Projects</a> / <a href="/projects/{{ bug.scan.project.id }}">{{ bug.scan.project.name }}</a> / Bug</p>
+<header class="page-heading bug-heading"><div><p class="eyebrow">Bug evidence</p><h1>{{ bug.category }}</h1><p class="muted"><code>{{ bug.file }}{% if bug.line is not none %}:{{ bug.line }}{% endif %}</code> · {{ bug.function or 'Function not specified' }}</p></div><span class="severity {{ bug.severity }}">{{ bug.severity }}</span></header>
+{% if bug.scan.isolation != 'docker' %}<aside class="warning" role="status"><strong>Reduced isolation</strong><span>This scan used {{ bug.scan.isolation }} isolation instead of Docker.</span></aside>{% endif %}
+<section class="status-flow card" aria-label="Bug status">
+  {% for stage in statuses %}<div class="stage {% if stage == bug.status %}current{% endif %} {% if loop.index0 < statuses.index(bug.status) %}complete{% endif %}"><span class="stage-dot"></span><span>{{ stage|replace('_', ' ') }}</span></div>{% endfor %}
+</section>
+<div class="detail-grid">
+  <section class="card detail-card"><p class="eyebrow">Root cause</p><h2>What caused it</h2><div class="prose">{{ bug.root_cause or 'No root cause provided.' }}</div></section>
+  <section class="card detail-card reviewer-note"><p class="eyebrow">Human review</p><h2>Design note</h2><div class="prose">{{ bug.design_note or 'No design note provided.' }}</div></section>
+  <section class="card detail-card"><p class="eyebrow">Evidence before</p><h2>Before the proposed fix</h2><pre class="evidence">{{ bug.evidence_before or 'No before evidence provided.' }}</pre></section>
+  <section class="card detail-card"><p class="eyebrow">Evidence after</p><h2>After the proposed fix</h2><pre class="evidence">{{ bug.evidence_after or 'No after evidence provided.' }}</pre></section>
+  <section class="card detail-card wide"><p class="eyebrow">Proposed change</p><h2>Diff</h2><pre class="diff">{% for line in diff_lines %}<span class="{% if line.startswith('+') and not line.startswith('+++') %}added{% elif line.startswith('-') and not line.startswith('---') %}removed{% endif %}">{{ line }}
+</span>{% else %}<span class="muted">No diff provided.</span>{% endfor %}</pre></section>
+  <section class="card detail-card"><p class="eyebrow">Verification</p><h2>Verification reason</h2><div class="prose">{{ bug.verify_reason or 'No verification reason provided.' }}</div></section>
+  <section class="card detail-card"><p class="eyebrow">Run details</p><h2>Attempts and confidence</h2><dl class="metadata"><div><dt>Attempts</dt><dd>{{ bug.attempts }}</dd></div><div><dt>LLM confidence</dt><dd>{{ '%.0f%%'|format(bug.llm_confidence * 100) if bug.llm_confidence is not none else 'Not provided' }}</dd></div><div><dt>Assignee</dt><dd>{{ bug.assignee.name if bug.assignee else 'Unassigned' }}</dd></div></dl></section>
+  <section class="card detail-card wide decision-card"><p class="eyebrow">Reviewer decision</p><h2>{{ bug.decision }}</h2><p class="prose">{{ bug.decision_comment or 'No decision comment.' }}</p></section>
+</div>
+<section class="card action-card">
+  <p class="eyebrow">Fix file</p><h2>Review the proposed patch</h2>
+  {% if current_user.role in ['lead', 'senior'] or (current_user.role == 'junior' and bug.assignee_id == current_user.id) %}<a class="download-link" href="/bugs/{{ bug.id }}/fix.md">Download fix.md</a>{% endif %}
+</section>
+{% if current_user.role in ['lead', 'senior'] %}
+<section class="card action-card"><p class="eyebrow">Reviewer actions</p><h2>Assign and decide</h2>
+  <div class="action-grid">
+    <form method="post" action="/bugs/{{ bug.id }}/assign">
+      <label for="assignee_id">Assign to a junior</label>
+      <select id="assignee_id" name="assignee_id" required><option value="">Choose a junior</option>{% for junior in juniors %}<option value="{{ junior.id }}" {% if bug.assignee_id == junior.id %}selected{% endif %}>{{ junior.name }} ({{ junior.email }})</option>{% endfor %}</select>
+      <button type="submit">Save assignment</button>
+    </form>
+    <form method="post" action="/bugs/{{ bug.id }}/decision">
+      <label for="comment">Decision comment</label>
+      <textarea id="comment" name="comment" rows="3" placeholder="Required when rejecting a fix">{{ bug.decision_comment or '' }}</textarea>
+      <div class="button-row"><button type="submit" name="decision" value="approved">Approve</button><button class="reject-button" type="submit" name="decision" value="rejected">Reject</button></div>
+    </form>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

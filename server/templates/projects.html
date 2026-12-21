@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Projects · SecureFix{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <div><p class="eyebrow">Workspace</p><h1>Projects</h1></div>
+  <p class="muted">Projects for {{ current_user.company.name }}</p>
+</header>
+{% if projects %}
+  <section class="project-grid" aria-label="Projects">
+    {% for project in projects %}
+      <article class="card project-card">
+        <div class="project-heading"><div><p class="eyebrow">Project</p><h2><a href="/projects/{{ project.id }}">{{ project.name }}</a></h2></div><span class="project-mark">↗</span></div>
+        <div class="count-grid">
+          {% for status in statuses %}
+            <div class="count-item"><span class="status-chip {{ status }}">{{ status|replace('_', ' ') }}</span><strong>{{ status_counts[project.id][status] }}</strong></div>
+          {% endfor %}
+        </div>
+      </article>
+    {% endfor %}
+  </section>
+{% else %}
+  <section class="card empty-state"><h2>No projects yet</h2><p>Projects created for your company will appear here.</p></section>
+{% endif %}
+{% endblock %}
