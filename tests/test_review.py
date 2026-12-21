@@ -126,3 +126,37 @@ def test_fix_markdown_access_and_temporary_renderer(review_client) -> None:
     detail = client.get("/bugs/review-verified")
     assert "/bugs/review-verified/fix.md" in detail.text
     assert "Reviewer actions" not in detail.text
+
+
+def test_fix_download_calls_engine_renderer_with_one_bug_report(
+    review_client, monkeypatch
+) -> None:
+    from types import SimpleNamespace
+
+    from server import main as server_main
+
+    client, _, _ = review_client
+    login(client, "lead@review.test")
+    captured: dict = {}
+
+    def render_fix_md(report: dict) -> str:
+        captured.update(report)
+        return "# Engine-rendered fix\n"
+
+    monkeypatch.setattr(
+        server_main,
+        "import_module",
+        lambda module_name: SimpleNamespace(render_fix_md=render_fix_md)
+        if module_name == "engine.report"
+        else None,
+    )
+
+    response = client.get("/bugs/review-verified/fix.md")
+    assert response.status_code == 200
+    assert response.text == "# Engine-rendered fix\n"
+    assert captured["schema_version"] == 1
+    assert captured["scan_id"] == "review-scan"
+    assert len(captured["bugs"]) == 1
+    assert captured["bugs"][0]["id"] == "review-verified"
+    assert captured["bugs"][0]["root_cause"] == "No validation"
+    assert captured["bugs"][0]["diff"] == "+ validate"
