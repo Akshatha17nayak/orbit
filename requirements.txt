@@ -6,7 +6,7 @@ python-multipart
 itsdangerous
 typer
 requests
+httpx
 pytest
 python-dotenv
-httpx2
 
