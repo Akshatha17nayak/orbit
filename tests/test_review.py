@@ -155,7 +155,7 @@ def test_fix_download_calls_engine_renderer_with_one_bug_report(
     assert response.status_code == 200
     assert response.text == "# Engine-rendered fix\n"
     assert captured["schema_version"] == 1
-    assert captured["scan_id"] == "review-scan"
+    assert captured["scan"]["id"] == "review-scan"
     assert len(captured["bugs"]) == 1
     assert captured["bugs"][0]["id"] == "review-verified"
     assert captured["bugs"][0]["root_cause"] == "No validation"

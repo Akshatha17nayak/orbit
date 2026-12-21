@@ -1,16 +1,11 @@
 {
   "schema_version": 1,
-  "scan_id": "8c3a61d8-4d0f-4ca8-9e3e-1a589f9ee2b0",
-  "started_at": "2026-12-21T09:15:00Z",
-  "duration_s": 18.42,
-  "isolation": "docker",
-  "tool_version": "0.1.0",
-  "summary": {
-    "detected": 1,
-    "reproduced": 0,
-    "fix_generated": 0,
-    "test_verified": 0,
-    "fix_failed": 0
+  "scan": {
+    "id": "8c3a61d8-4d0f-4ca8-9e3e-1a589f9ee2b0",
+    "started_at": "2026-12-21T09:15:00Z",
+    "duration_s": 18.42,
+    "isolation": "docker",
+    "tool_version": "0.1.0"
   },
   "bugs": [
     {
@@ -31,5 +26,12 @@
       "attempts": 0,
       "llm_confidence": 0.82
     }
-  ]
+  ],
+  "summary": {
+    "detected": 1,
+    "reproduced": 0,
+    "fix_generated": 0,
+    "test_verified": 0,
+    "fix_failed": 0
+  }
 }

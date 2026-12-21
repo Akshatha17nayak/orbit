@@ -134,4 +134,60 @@ def test_ingest_schema_is_available_in_swagger_openapi() -> None:
     assert operation["requestBody"]["required"] is True
     schema = operation["requestBody"]["content"]["application/json"]["schema"]
     assert "schema_version" in schema["properties"]
+    assert "scan" in schema["properties"]
     assert "bugs" in schema["properties"]
+
+
+def test_engine_pipeline_report_is_accepted_by_ingest(
+    ingest_client, monkeypatch, tmp_path: Path
+) -> None:
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    import engine.pipeline as pipeline
+    from engine.models import Bug as EngineBug
+
+    client, _ = ingest_client
+    project_dir = tmp_path / "engine-project"
+    project_dir.mkdir()
+    (project_dir / "sample.py").write_text("def sample():\n    return True\n")
+
+    engine_bug = EngineBug(
+        id=str(uuid4()),
+        category="input_validation",
+        severity="medium",
+        file="sample.py",
+        line=1,
+        function="sample",
+        test_id="test_sample",
+        status="detected",
+        root_cause="The sample input was not checked.",
+        design_note="Validate the input first.",
+        evidence_before="The invalid input passed.",
+        evidence_after="",
+        diff="",
+        verify_reason="A test reproduced the issue.",
+        attempts=0,
+        llm_confidence=0.8,
+    )
+    monkeypatch.setattr(
+        pipeline,
+        "run_tests",
+        lambda _: SimpleNamespace(junit_path=None, isolation="reduced"),
+    )
+    monkeypatch.setattr(pipeline, "_scan_static_safe", lambda _: [engine_bug])
+
+    report = pipeline.scan_project(str(project_dir), use_llm=False, verify=False)
+    assert set(report) == {"schema_version", "scan", "bugs", "summary"}
+    assert report["scan"]["isolation"] == "reduced"
+    report["bugs"][0]["message"] = "Extra engine-owned field"
+    report["bugs"][0]["trace"] = "Extra engine-owned field"
+    report["bugs"][0]["related_files"] = ["other.py"]
+
+    response = client.post(
+        "/api/ingest",
+        headers={"Authorization": f"Bearer {PROJECT_TOKEN}"},
+        json=report,
+    )
+    assert response.status_code == 200
+    assert response.json() == {"scan_id": report["scan"]["id"], "bugs": 1}
