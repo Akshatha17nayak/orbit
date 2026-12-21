@@ -6,3 +6,6 @@ pytest
 jinja2
 itsdangerous
 python-dotenv
+python-multipart
+typer
+requests

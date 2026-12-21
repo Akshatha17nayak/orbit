@@ -134,17 +134,19 @@ def test_ingest_schema_is_available_in_swagger_openapi() -> None:
     assert operation["requestBody"]["required"] is True
     schema = operation["requestBody"]["content"]["application/json"]["schema"]
     assert "schema_version" in schema["properties"]
-    assert "scan" in schema["properties"]
+    assert "scan_id" in schema["properties"]
     assert "bugs" in schema["properties"]
+    assert "scan" not in schema["properties"]
 
 
-def test_engine_pipeline_report_is_accepted_by_ingest(
+def test_engine_pipeline_cli_payload_is_accepted_by_ingest(
     ingest_client, monkeypatch, tmp_path: Path
 ) -> None:
     from types import SimpleNamespace
     from uuid import uuid4
 
     import engine.pipeline as pipeline
+    from cli.main import _ingest_payload
     from engine.models import Bug as EngineBug
 
     client, _ = ingest_client
@@ -177,17 +179,18 @@ def test_engine_pipeline_report_is_accepted_by_ingest(
     )
     monkeypatch.setattr(pipeline, "_scan_static_safe", lambda _: [engine_bug])
 
-    report = pipeline.scan_project(str(project_dir), use_llm=False, verify=False)
-    assert set(report) == {"schema_version", "scan", "bugs", "summary"}
-    assert report["scan"]["isolation"] == "reduced"
-    report["bugs"][0]["message"] = "Extra engine-owned field"
-    report["bugs"][0]["trace"] = "Extra engine-owned field"
-    report["bugs"][0]["related_files"] = ["other.py"]
+    engine_report = pipeline.scan_project(str(project_dir), use_llm=False, verify=False)
+    upload_payload = _ingest_payload(engine_report)
+    assert "scan" not in upload_payload
+    assert upload_payload["scan_id"] == engine_report["scan"]["id"]
+    upload_payload["bugs"][0]["message"] = "Extra engine-owned field"
+    upload_payload["bugs"][0]["trace"] = "Extra engine-owned field"
+    upload_payload["bugs"][0]["related_files"] = ["other.py"]
 
     response = client.post(
         "/api/ingest",
         headers={"Authorization": f"Bearer {PROJECT_TOKEN}"},
-        json=report,
+        json=upload_payload,
     )
     assert response.status_code == 200
-    assert response.json() == {"scan_id": report["scan"]["id"], "bugs": 1}
+    assert response.json() == {"scan_id": upload_payload["scan_id"], "bugs": 1}

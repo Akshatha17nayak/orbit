@@ -1,23 +1,24 @@
 # SecureFix report contract
 
-This document describes the version 1 JSON emitted by `engine.pipeline.scan_project` and accepted by `POST /api/ingest`. The request uses `Authorization: Bearer <project_token>` and is limited to 2 MiB.
+`POST /api/ingest` accepts the flat version 1 upload payload produced by `cli._ingest_payload`. The engine pipeline produces nested scan metadata; the CLI converts that metadata to these top-level API fields. Requests use `Authorization: Bearer <project_token>` and are limited to 2 MiB.
 
-## 6.1 Version 1 report payload
+## 6.1 Version 1 API payload
 
-The top-level object contains required `schema_version` (integer `1`), `scan` (object), `bugs` (array, possibly empty), and `summary` (object).
-
-The `scan` object matches the engine pipeline output:
+The required top-level fields are:
 
 | Field | Type | Requirement |
 |---|---|---|
-| `id` | UUID string | Required; unique scan ID |
-| `started_at` | ISO 8601 datetime | Required |
-| `duration_s` | number | Required; zero or greater |
-| `isolation` | string | Required (`docker` or `reduced` are currently produced) |
-| `tool_version` | string | Required |
+| `schema_version` | integer | Must equal `1` |
+| `scan_id` | UUID string | Unique scan identifier |
+| `started_at` | ISO 8601 datetime | Scan start time |
+| `duration_s` | number | Zero or greater |
+| `isolation` | string | Engine isolation mode |
+| `tool_version` | string | Engine version |
+| `summary` | object | Scan summary retained as JSON |
+| `bugs` | array | May be empty |
 
-Each bug object requires `id` (UUID string), `category` (string), `severity` (`low`, `medium`, or `high`), `file` (string), and `status` (`detected`, `reproduced`, `fix_generated`, `test_verified`, or `fix_failed`). The following fields are optional: `line` (integer or null), `function`, `test_id`, `root_cause`, `design_note`, `evidence_before`, `evidence_after`, `diff`, `verify_reason` (strings), `attempts` (integer, default `0`), and `llm_confidence` (number or null). Missing optional strings default to an empty string.
+Each bug requires `id` (UUID string), `category` (string), `severity` (`low`, `medium`, or `high`), `file` (string), and `status` (`detected`, `reproduced`, `fix_generated`, `test_verified`, or `fix_failed`). Optional fields are `line` (integer or null), `function`, `test_id`, `root_cause`, `design_note`, `evidence_before`, `evidence_after`, `diff`, `verify_reason`, `attempts` (integer, defaults to `0`), and `llm_confidence` (number or null). Missing optional strings default to empty strings.
 
-The engine bug model also emits `message`, `trace`, and `related_files`; the server ignores these extra fields. Unknown fields are ignored for forward compatibility. Invalid JSON or field types return HTTP 422. A duplicate scan ID returns HTTP 409. A successful response is `{"scan_id":"...","bugs":N}`. New bugs begin with decision `none` and no assignee.
+The engine bug model also emits `message`, `trace`, and `related_files`. These fields are ignored by the server because they are outside the dashboard storage contract. Unknown fields are ignored. Invalid JSON or field types return HTTP 422. Duplicate scan IDs return HTTP 409. A successful response is `{"scan_id":"...","bugs":N}`. New bugs have decision `none` and no assignee.
 
-`docs/sample_report.json` shows the engine's nested `scan` object and is the canonical example.
+`docs/sample_report.json` shows the flat CLI-to-server request payload.

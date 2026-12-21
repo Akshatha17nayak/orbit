@@ -56,21 +56,15 @@ class ReportBug(BaseModel):
     llm_confidence: float | None = None
 
 
-class ReportScan(BaseModel):
-    model_config = ConfigDict(extra="ignore", strict=True)
-
-    id: UUID
-    started_at: datetime
-    duration_s: float = Field(ge=0)
-    isolation: str
-    tool_version: str
-
-
 class IngestReport(BaseModel):
     model_config = ConfigDict(extra="ignore", strict=True)
 
     schema_version: int = Field(ge=1, le=1)
-    scan: ReportScan
+    scan_id: UUID
+    started_at: datetime
+    duration_s: float = Field(ge=0)
+    isolation: str
+    tool_version: str
     bugs: list[ReportBug]
     summary: dict
 
@@ -489,7 +483,7 @@ async def ingest_report(
     except ValidationError as error:
         raise HTTPException(status_code=422, detail=error.errors()) from None
 
-    scan_id = str(report.scan.id)
+    scan_id = str(report.scan_id)
     if db.get(Scan, scan_id) is not None:
         raise HTTPException(status_code=409, detail="Scan ID already exists")
 
@@ -497,13 +491,13 @@ async def ingest_report(
         id=scan_id,
         project_id=project.id,
         started_at=(
-            report.scan.started_at.astimezone(timezone.utc).replace(tzinfo=None)
-            if report.scan.started_at.tzinfo is not None
-            else report.scan.started_at
+            report.started_at.astimezone(timezone.utc).replace(tzinfo=None)
+            if report.started_at.tzinfo is not None
+            else report.started_at
         ),
-        duration_s=report.scan.duration_s,
-        isolation=report.scan.isolation,
-        tool_version=report.scan.tool_version,
+        duration_s=report.duration_s,
+        isolation=report.isolation,
+        tool_version=report.tool_version,
         summary_json=report.summary,
     )
     db.add(scan)
