@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}{{ project.name }} · SecureFix{% endblock %}
+{% block content %}
+<p class="breadcrumb"><a href="/projects">Projects</a> / {{ project.name }}</p>
+<header class="page-heading"><div><p class="eyebrow">Project</p><h1>{{ project.name }}</h1></div><span class="muted">{{ bugs|length }} bug{{ '' if bugs|length == 1 else 's' }}</span></header>
+<section class="card">
+  <form method="get" action="/projects/{{ project.id }}" class="filter-row">
+    <label for="status">Filter by status</label>
+    <select id="status" name="status">
+      <option value="">All statuses</option>
+      {% for item in statuses %}<option value="{{ item }}" {% if selected_status == item %}selected{% endif %}>{{ item|replace('_', ' ') }}</option>{% endfor %}
+    </select>
+    <button type="submit" class="small-button">Apply</button>
+    {% if selected_status %}<a class="clear-filter" href="/projects/{{ project.id }}">Clear</a>{% endif %}
+  </form>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Severity</th><th>Category</th><th>File / line</th><th>Status</th><th>Assignee</th><th>Decision</th></tr></thead>
+      <tbody>
+        {% for bug in bugs %}
+          <tr>
+            <td><span class="severity {{ bug.severity }}">{{ bug.severity }}</span></td>
+            <td><a href="/bugs/{{ bug.id }}">{{ bug.category }}</a></td>
+            <td><code>{{ bug.file }}{% if bug.line is not none %}:{{ bug.line }}{% endif %}</code></td>
+            <td><span class="status-chip {{ bug.status }}">{{ bug.status|replace('_', ' ') }}</span></td>
+            <td>{{ bug.assignee.name if bug.assignee else 'Unassigned' }}</td>
+            <td><span class="decision {{ bug.decision }}">{{ bug.decision }}</span></td>
+          </tr>
+        {% else %}
+          <tr><td class="empty-cell" colspan="6">No bugs match this view.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

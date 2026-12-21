@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "scan_id": "8c3a61d8-4d0f-4ca8-9e3e-1a589f9ee2b0",
+  "started_at": "2026-12-21T09:15:00Z",
+  "duration_s": 18.42,
+  "isolation": "docker",
+  "tool_version": "0.1.0",
+  "summary": {
+    "detected": 1,
+    "reproduced": 0,
+    "fix_generated": 0,
+    "test_verified": 0,
+    "fix_failed": 0
+  },
+  "bugs": [
+    {
+      "id": "5d208393-7731-4bde-824d-e074275fe700",
+      "category": "input_validation",
+      "severity": "medium",
+      "file": "src/cart.py",
+      "line": 42,
+      "function": "add_item",
+      "test_id": "test_cart_rejects_negative_quantity",
+      "status": "detected",
+      "root_cause": "The quantity is added without checking that it is positive.",
+      "design_note": "Reject non-positive quantities before changing the cart.",
+      "evidence_before": "A negative quantity reduces the cart total.",
+      "evidence_after": "",
+      "diff": "",
+      "verify_reason": "A reproducing test identified the invalid quantity path.",
+      "attempts": 0,
+      "llm_confidence": 0.82
+    }
+  ]
+}
