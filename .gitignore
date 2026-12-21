@@ -1,0 +1,8 @@
+.venv/
+venv/
+__pycache__/
+.llm_cache/
+*.db
+.junit.xml
+.env
+local.env
