@@ -86,3 +86,18 @@ when found, and existing allowed related files. Text is passed through
 `engine.redact.redact` when that module is available. Until then, the unredacted
 fallback emits a runtime warning; callers should not send sensitive project
 content to an external provider while redaction is unavailable.
+
+## Patch applier (D4)
+
+`engine.patcher.apply_edits(project_dir, edits) -> list[str]` applies exact
+search/replace edits to existing UTF-8 project files. Each edit must contain a
+relative `file`, `old`, and `new` string. The old text must match exactly once.
+Absolute paths, traversal, paths resolving outside the project root, `tests/`,
+`.github/`, and test configuration files are rejected with `PatchError`.
+
+All edits are validated and staged before writes begin. Writes use same-directory
+temporary files and replacements; if a replacement fails, already replaced
+files are restored from staged backups. CRLF files are matched with normalized
+line endings and retain CRLF after the edit. The function returns changed
+relative paths in edit order. `make_diff(before_dir, after_dir, changed) -> str`
+returns a unified diff for those paths.
