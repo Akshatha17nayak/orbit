@@ -1,6 +1,6 @@
 # Engine contract
 
-This document records the current D1-D5 interfaces used by the engine. Tests and
+This document records the current D1-D6 interfaces used by the engine. Tests and
 callers should treat these shapes and behaviors as the compatibility contract.
 
 ## Sandbox runner (D1)
@@ -117,3 +117,23 @@ was collected and passed, and no failing test exists outside
 `baseline_failed | {bug.test_id}`. Results include the unified diff and last 40
 stdout lines when available. The temporary copy is removed on every return or
 exception path.
+
+## Scan pipeline (D6)
+
+`engine.pipeline.scan_project(project_dir, use_llm=True, verify=True) -> dict`
+returns a version 1 report with this shape:
+
+- `schema_version: 1`
+- `scan`: `id`, `started_at`, `duration_s`, `isolation`, and `tool_version`
+- `bugs`: serialized `Bug` records, including runtime and static findings
+- `summary`: `total`, `test_verified`, `fix_failed`, `detected`, `reproduced`,
+  and `fix_generated` counts
+
+The original project is copied to a temporary directory before the baseline
+test run and static scan. Runtime failures receive redacted `evidence_before`
+when the redactor is available. If `engine.static_rules` is not installed,
+static findings are omitted with a warning. With `use_llm=True`, reproduced
+failures may receive a fix proposal. With `verify=True`, proposals go through
+the verifier and one retry is allowed after a failed verification. With
+`verify=False`, proposals remain `fix_generated` and are not verified. Progress
+is written to stderr; the CLI writes the JSON report to stdout.

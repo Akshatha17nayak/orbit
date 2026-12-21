@@ -1,15 +1,238 @@
-import json
 from pathlib import Path
+from types import SimpleNamespace
 
-from engine.pipeline import scan_project
+import engine.pipeline as pipeline_mod
+from engine.models import Bug
+from engine.sandbox import RunResult
+from engine.verifier import VerifyResult
 
 
-def test_scan_project_returns_sample_or_empty_report():
-    sample = Path(__file__).resolve().parent.parent / "docs" / "sample_report.json"
-    expected = (
-        json.loads(sample.read_text(encoding="utf-8"))
-        if sample.exists()
-        else {"schema_version": 1, "bugs": [], "summary": {}}
+def _fake_junit(tmp_path: Path) -> str:
+    xml_path = tmp_path / "junit.xml"
+    xml_path.write_text(
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<testsuite tests="2" failures="2">'
+        '<testcase classname="tests.test_pricing" name="test_avg">'
+        '<failure message="ZeroDivisionError">'
+        "shop/pricing.py:2: in avg\nE   ZeroDivisionError"
+        "</failure></testcase>"
+        '<testcase classname="tests.test_ship" name="test_ship">'
+        '<failure message="FileNotFoundError">'
+        "shop/shipping.py:2: in estimate\nE   FileNotFoundError"
+        "</failure></testcase>"
+        "</testsuite>",
+        encoding="utf-8",
+    )
+    return str(xml_path)
+
+
+def _proposal(bug, directory: str, extra_hint: str = ""):
+    return SimpleNamespace(
+        root_cause="rc",
+        severity="high",
+        confidence=0.8,
+        edits=[{"file": bug.file, "old": "a", "new": "b"}],
+        design_note=extra_hint or f"dn:{Path(directory).name}",
     )
 
-    assert scan_project(".") == expected
+
+def _no_static_findings(directory: str) -> list[Bug]:
+    assert Path(directory).is_dir()
+    return []
+
+
+def test_pipeline_retry_once_and_summary(monkeypatch, tmp_path: Path):
+    project = tmp_path / "proj"
+    project.mkdir()
+    sentinel = project / "sentinel.txt"
+    sentinel.write_text("original", encoding="utf-8")
+    junit = _fake_junit(tmp_path)
+
+    def fake_run_tests(directory: str):
+        test_copy = Path(directory)
+        assert test_copy != project.resolve()
+        assert (test_copy / "sentinel.txt").read_text(encoding="utf-8") == "original"
+        (test_copy / "sentinel.txt").write_text("changed in copy", encoding="utf-8")
+        return RunResult(1, "out", "", junit, False, "reduced")
+
+    monkeypatch.setattr(pipeline_mod, "run_tests", fake_run_tests)
+    monkeypatch.setattr(pipeline_mod, "_scan_static_safe", _no_static_findings)
+
+    calls = {"propose": 0}
+
+    def fake_propose(bug, directory, extra_hint=""):
+        calls["propose"] += 1
+        if extra_hint:
+            assert extra_hint == "Previous patch failed: still failing"
+        return _proposal(bug, directory, extra_hint)
+
+    def fake_verify(directory, bug, proposal, baseline_failed):
+        assert Path(directory).is_dir()
+        assert proposal.edits
+        assert isinstance(baseline_failed, set)
+        if bug.test_id.endswith("test_avg"):
+            return VerifyResult(
+                True,
+                "target test passes; no new failures",
+                "ok",
+                "--- a\n+++ b",
+            )
+        return VerifyResult(False, "still failing", "fail", "")
+
+    monkeypatch.setattr(pipeline_mod, "propose_fix", fake_propose)
+    monkeypatch.setattr(pipeline_mod, "verify_fix", fake_verify)
+
+    report = pipeline_mod.scan_project(str(project), use_llm=True, verify=True)
+    assert report["schema_version"] == 1
+    assert set(report) == {"schema_version", "scan", "bugs", "summary"}
+    assert report["summary"]["total"] == 2
+    assert report["summary"]["test_verified"] == 1
+    assert report["summary"]["fix_failed"] == 1
+    assert report["bugs"][0]["attempts"] == 1
+    assert report["bugs"][1]["attempts"] == 2
+    assert calls["propose"] == 3
+    assert sentinel.read_text(encoding="utf-8") == "original"
+
+
+def test_pipeline_no_verify_keeps_fix_generated(monkeypatch, tmp_path: Path):
+    project = tmp_path / "proj"
+    project.mkdir()
+    junit = _fake_junit(tmp_path)
+
+    def fake_run_tests(directory: str):
+        assert Path(directory).is_dir()
+        return RunResult(
+            1,
+            "out",
+            "",
+            junit,
+            False,
+            "reduced",
+        )
+
+    def unexpected_verification(directory, bug, proposal, baseline_failed):
+        raise AssertionError(
+            f"verification should be disabled: {directory}, {bug}, "
+            f"{proposal}, {baseline_failed}"
+        )
+
+    monkeypatch.setattr(pipeline_mod, "run_tests", fake_run_tests)
+    monkeypatch.setattr(pipeline_mod, "_scan_static_safe", _no_static_findings)
+    monkeypatch.setattr(pipeline_mod, "propose_fix", _proposal)
+    monkeypatch.setattr(pipeline_mod, "verify_fix", unexpected_verification)
+
+    report = pipeline_mod.scan_project(str(project), use_llm=True, verify=False)
+    assert report["summary"]["fix_generated"] == 2
+    assert report["summary"]["test_verified"] == 0
+
+
+def test_pipeline_counts_static_findings(monkeypatch, tmp_path: Path):
+    project = tmp_path / "proj"
+    project.mkdir()
+    junit = _fake_junit(tmp_path)
+    static_bug = Bug(file="shop/possible_issue.py", category="StaticFinding")
+
+    def fake_run_tests(directory: str):
+        assert Path(directory).is_dir()
+        return RunResult(
+            1,
+            "out",
+            "",
+            junit,
+            False,
+            "docker",
+        )
+
+    def static_finding(directory: str) -> list[Bug]:
+        assert Path(directory).is_dir()
+        return [static_bug]
+
+    def unexpected_proposal(*args, **kwargs):
+        raise AssertionError(f"LLM should not run when disabled: {args}, {kwargs}")
+
+    monkeypatch.setattr(pipeline_mod, "run_tests", fake_run_tests)
+    monkeypatch.setattr(
+        pipeline_mod,
+        "_scan_static_safe",
+        static_finding,
+    )
+    monkeypatch.setattr(pipeline_mod, "propose_fix", unexpected_proposal)
+
+    report = pipeline_mod.scan_project(str(project), use_llm=False)
+    assert report["scan"]["isolation"] == "docker"
+    assert report["summary"]["total"] == 3
+    assert report["summary"]["reproduced"] == 2
+    assert report["summary"]["detected"] == 1
+    assert report["bugs"][-1]["status"] == "detected"
+
+
+def test_pipeline_remaps_test_frame_to_first_edit(monkeypatch, tmp_path: Path):
+    project = tmp_path / "proj"
+    (project / "shop").mkdir(parents=True)
+    (project / "tests").mkdir()
+    (project / "shop" / "pricing.py").write_text(
+        "def average_price(prices):\n    return sum(prices) / len(prices)\n",
+        encoding="utf-8",
+    )
+    (project / "tests" / "test_pricing.py").write_text(
+        "from shop.pricing import average_price\n"
+        "\n"
+        "def test_avg():\n"
+        "    assert average_price([]) == 0\n",
+        encoding="utf-8",
+    )
+    junit = tmp_path / "test-frame.xml"
+    junit.write_text(
+        '<testsuite tests="1" failures="1">'
+        '<testcase classname="tests.test_pricing" name="test_avg">'
+        "<failure>tests/test_pricing.py:5: in test_avg\n"
+        "E   AssertionError</failure>"
+        "</testcase></testsuite>",
+        encoding="utf-8",
+    )
+
+    def fake_run_tests(directory: str):
+        assert Path(directory).is_dir()
+        return RunResult(
+            1,
+            "out",
+            "",
+            str(junit),
+            False,
+            "reduced",
+        )
+
+    monkeypatch.setattr(pipeline_mod, "run_tests", fake_run_tests)
+    monkeypatch.setattr(pipeline_mod, "_scan_static_safe", _no_static_findings)
+    monkeypatch.setattr(
+        pipeline_mod,
+        "propose_fix",
+        lambda bug, directory, extra_hint="": SimpleNamespace(
+            root_cause=f"empty input in {bug.file}",
+            severity="high",
+            confidence=0.8,
+            edits=[
+                {
+                    "file": "shop/pricing.py",
+                    "old": "return sum(prices) / len(prices)",
+                    "new": "return 0 if not prices else sum(prices) / len(prices)",
+                }
+            ],
+            design_note=f"{Path(directory).name}:{extra_hint}",
+        ),
+    )
+    seen = {}
+
+    def fake_verify(directory, bug, proposal, baseline_failed):
+        assert Path(directory).is_dir()
+        assert proposal.edits
+        assert isinstance(baseline_failed, set)
+        seen["file"] = bug.file
+        seen["line"] = bug.line
+        return VerifyResult(True, "ok", "after", "diff")
+
+    monkeypatch.setattr(pipeline_mod, "verify_fix", fake_verify)
+
+    report = pipeline_mod.scan_project(str(project))
+    assert seen == {"file": "shop/pricing.py", "line": 2}
+    assert report["bugs"][0]["status"] == "test_verified"
