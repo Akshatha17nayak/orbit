@@ -40,6 +40,19 @@ regressions. Results depend on the quality and coverage of the available tests.
 - Post-merge suite result: 98 passed and 1 Docker-only test skipped. Starlette
   emits one `httpx` deprecation warning from `TestClient`.
 
+## What was verified
+
+- The sandbox runner's passing, failing, and timeout paths passed in reduced
+  isolation. Docker is unavailable, so its network-isolation test was skipped;
+  Docker isolation was not verified on this machine.
+- Parser, mocked fixer validation, patcher, verifier, RBAC, and the isolated
+  ingest `TestClient` cases passed in the full suite. The ingest tests use an
+  isolated test database, not `server/securefix.db`.
+- A no-LLM scan of `demo/shop_app/` reported six reproduced test failures and
+  one static finding. It generated no proposals and performed no verification.
+- No live LLM repair or replay-cache run was recorded: no provider key or
+  replay cache was configured. No live upload to the seeded server was run.
+
 ## Demo run log
 
 The CLI and `demo/shop_app/` are now present. Provider-backed run results below
@@ -55,18 +68,12 @@ results.
 
 ### Run A — `--no-verify --no-upload`
 
-- Cache mode and cache hit/miss: not run; no provider key or replay cache.
-- Isolation mode:
-- Bugs with `fix_generated` status:
-- Other statuses and notes:
+- Not run: no provider key or replay cache; no patch statuses to report.
 
 ### Run B — `--no-upload`
 
-- Cache mode and cache hit/miss: not run; no provider key or replay cache.
-- Isolation mode:
-- Counts for `test_verified` and `fix_failed`:
-- Static findings (expected demo result: 1 of 1):
-- Manual review notes, including any wrong-but-verified result:
+- Not run: no provider key or replay cache; no verification or manual review
+  outcomes to report.
 
 ## Judge Q&A
 
