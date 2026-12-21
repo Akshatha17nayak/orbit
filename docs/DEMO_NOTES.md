@@ -12,8 +12,8 @@
 - Docker mode disables networking and constrains the container. Its root
   filesystem is read-only, but `/work` is a writable mount of the disposable
   copy. When Docker is unavailable, the explicitly reduced mode runs pytest
-  directly on the host. That mode is not a security boundary and should not be
-  used for untrusted projects.
+  directly on the host. That fallback is not a security boundary and should
+  not be used for untrusted projects.
 
 ## Interpreting `test_verified`
 
@@ -25,31 +25,33 @@ regressions. Results depend on the quality and coverage of the available tests.
 
 ## Current limitations and demo guardrails
 
-- Docker is unavailable on the current development machine, so local
-  verification uses reduced isolation.
+- Docker is available and the network-isolation test passes. The full suite
+  now runs without the reduced-isolation fallback.
 - `engine.redact` and `engine.static_rules` are present. Redaction is
   regex-based and can miss formats it does not recognize; review before
   sending sensitive project data to a hosted model.
 - The replay-cache check used a mocked provider and made no network calls.
   There is currently no `LLM_API_KEY`, `local.env`, or `.llm_cache` in this
   workspace, so the provider-backed demo runs have not been performed.
-  `LLM_CACHE=off` skips cache reads; the adapter still writes replies after a
-  provider call.
+  `engine.llm` requires `LLM_API_KEY`; `LLM_PROVIDER` defaults to `gemini`,
+  `LLM_BASE_URL` can override its provider endpoint, and `LLM_MODEL` defaults
+  to `gemini-2.5-flash` for Gemini. `LLM_CACHE=off` skips cache reads; the
+  adapter still writes replies after a provider call.
 - Root pytest discovery is restricted to `tests/`; the `demo/` directories are
   independent sample projects with their own deliberately failing tests.
-- Post-merge suite result: 98 passed and 1 Docker-only test skipped. Starlette
-  emits one `httpx` deprecation warning from `TestClient`.
+- Post-merge suite result with Docker: 99 passed, no skips. Starlette emits
+  one `httpx` deprecation warning from `TestClient`.
 
 ## What was verified
 
-- The sandbox runner's passing, failing, and timeout paths passed in reduced
-  isolation. Docker is unavailable, so its network-isolation test was skipped;
-  Docker isolation was not verified on this machine.
+- The sandbox runner's passing, failing, timeout, and Docker network-isolation
+  tests passed with Docker.
 - Parser, mocked fixer validation, patcher, verifier, RBAC, and the isolated
   ingest `TestClient` cases passed in the full suite. The ingest tests use an
   isolated test database, not `server/securefix.db`.
-- A no-LLM scan of `demo/shop_app/` reported six reproduced test failures and
-  one static finding. It generated no proposals and performed no verification.
+- A no-LLM scan of `demo/shop_app/` ran with Docker and reported six reproduced
+  test failures and one static finding. It generated no proposals and
+  performed no verification.
 - No live LLM repair or replay-cache run was recorded: no provider key or
   replay cache was configured. No live upload to the seeded server was run.
 
@@ -61,7 +63,7 @@ results.
 
 ### Offline validation — no LLM, no upload
 
-- Isolation mode: reduced (Docker unavailable).
+- Isolation mode: Docker.
 - Observed report summary: 7 total; 6 reproduced test failures and 1 detected
   static finding (`shop/config.py`).
 - No proposals or verification outcomes were produced.
