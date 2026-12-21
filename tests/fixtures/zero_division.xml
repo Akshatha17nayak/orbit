@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuite tests="1" failures="1">
+  <testcase classname="tests.test_pricing" name="test_average_price_empty_cart">
+    <failure message="ZeroDivisionError: division by zero">
+tests/test_pricing.py:5: in test_average_price_empty_cart
+    assert average_price([]) == 0.0
+shop/pricing.py:3: in average_price
+    return sum(prices) / len(prices)
+E   ZeroDivisionError: division by zero
+    </failure>
+  </testcase>
+</testsuite>
