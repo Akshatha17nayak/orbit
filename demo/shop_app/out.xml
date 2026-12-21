@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="6" skipped="0" tests="11" time="0.363" timestamp="2026-12-21T17:16:42.934134+05:30" hostname="ChaitraLaptop"><testcase classname="tests.test_cart" name="test_last_item" time="0.002"><failure message="IndexError: list index out of range">tests\test_cart.py:5: in test_last_item
+    assert last_item([1, 2, 3]) == 3
+           ^^^^^^^^^^^^^^^^^^^^
+shop\cart.py:2: in last_item
+    return items[len(items)]
+           ^^^^^^^^^^^^^^^^^
+E   IndexError: list index out of range</failure></testcase><testcase classname="tests.test_customers" name="test_city_without_address" time="0.001"><failure message="AttributeError: 'NoneType' object has no attribute 'city'">tests\test_customers.py:5: in test_city_without_address
+    assert city_of(Customer(name="A")) == "Unknown"
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+shop\customers.py:16: in city_of
+    return customer.address.city
+           ^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: 'NoneType' object has no attribute 'city'</failure></testcase><testcase classname="tests.test_customers" name="test_city_with_address" time="0.001" /><testcase classname="tests.test_customers" name="test_eligible_at_18" time="0.002"><failure message="assert False is True&#10; +  where False = is_eligible(18)">tests\test_customers.py:13: in test_eligible_at_18
+    assert is_eligible(18) is True
+E   assert False is True
+E    +  where False = is_eligible(18)</failure></testcase><testcase classname="tests.test_customers" name="test_eligible_at_30" time="0.001" /><testcase classname="tests.test_pricing" name="test_average_price_empty_cart" time="0.001"><failure message="ZeroDivisionError: division by zero">tests\test_pricing.py:5: in test_average_price_empty_cart
+    assert average_price([]) == 0.0
+           ^^^^^^^^^^^^^^^^^
+shop\pricing.py:5: in average_price
+    return sum(prices) / len(prices)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^
+E   ZeroDivisionError: division by zero</failure></testcase><testcase classname="tests.test_pricing" name="test_average_price_with_items" time="0.001" /><testcase classname="tests.test_pricing" name="test_discount_unknown_tier" time="0.001"><failure message="KeyError: 'new'">tests\test_pricing.py:13: in test_discount_unknown_tier
+    assert discount_rate("new") == 0.0
+           ^^^^^^^^^^^^^^^^^^^^
+shop\pricing.py:9: in discount_rate
+    return RATES[tier]
+           ^^^^^^^^^^^
+E   KeyError: 'new'</failure></testcase><testcase classname="tests.test_pricing" name="test_discount_gold_tier" time="0.001" /><testcase classname="tests.test_shipping" name="test_estimate_known_pincode" time="0.002"><failure message="FileNotFoundError: [Errno 2] No such file or directory: '/data/rates.csv'">tests\test_shipping.py:7: in test_estimate_known_pincode
+    assert estimate("560001") == 49
+           ^^^^^^^^^^^^^^^^^^
+shop\shipping.py:5: in estimate
+    with open("/data/rates.csv", newline="", encoding="utf-8") as rates_file:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   FileNotFoundError: [Errno 2] No such file or directory: '/data/rates.csv'</failure></testcase><testcase classname="tests.test_shipping" name="test_estimate_reads_matching_rate" time="0.002" /></testsuite></testsuites>
