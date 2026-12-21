@@ -30,13 +30,14 @@ regressions. Results depend on the quality and coverage of the available tests.
 - `engine.redact` and `engine.static_rules` are present. Redaction is
   regex-based and can miss formats it does not recognize; review before
   sending sensitive project data to a hosted model.
-- The replay-cache check used a mocked provider and made no network calls.
-  There is currently no `LLM_API_KEY`, `local.env`, or `.llm_cache` in this
-  workspace, so the provider-backed demo runs have not been performed.
+- `local.env` is present and ignored; do not print or commit its key.
   `engine.llm` requires `LLM_API_KEY`; `LLM_PROVIDER` defaults to `gemini`,
-  `LLM_BASE_URL` can override its provider endpoint, and `LLM_MODEL` defaults
-  to `gemini-2.5-flash` for Gemini. `LLM_CACHE=off` skips cache reads; the
-  adapter still writes replies after a provider call.
+  `LLM_BASE_URL` can override its provider endpoint, and `LLM_MODEL` selects
+  the model. A provider-backed scan using `gemini-3.5-flash-lite` verified its
+  first test, then the next request returned HTTP 503 (temporary high demand).
+  The scan stopped without a complete report; one response is cached.
+  `LLM_CACHE=off` skips cache reads; the adapter still writes replies after a
+  provider call.
 - Root pytest discovery is restricted to `tests/`; the `demo/` directories are
   independent sample projects with their own deliberately failing tests.
 - Post-merge suite result with Docker: 99 passed, no skips. Starlette emits
@@ -52,8 +53,10 @@ regressions. Results depend on the quality and coverage of the available tests.
 - A no-LLM scan of `demo/shop_app/` ran with Docker and reported six reproduced
   test failures and one static finding. It generated no proposals and
   performed no verification.
-- No live LLM repair or replay-cache run was recorded: no provider key or
-  replay cache was configured. No live upload to the seeded server was run.
+- One live provider-backed scan attempt is recorded: the first test reached
+  `test_verified`, then a later provider request returned HTTP 503. The
+  pipeline aborted before producing a complete report. No complete Run A/B,
+  cache-replay run, or live upload to the seeded server was performed.
 
 ## Demo run log
 
@@ -70,12 +73,13 @@ results.
 
 ### Run A — `--no-verify --no-upload`
 
-- Not run: no provider key or replay cache; no patch statuses to report.
+- Not run. The provider-backed pipeline attempt stopped on HTTP 503 before
+  producing a report; one cache entry is available from the partial attempt.
 
 ### Run B — `--no-upload`
 
-- Not run: no provider key or replay cache; no verification or manual review
-  outcomes to report.
+- Not run: no complete scan report is available for verification or manual
+  review outcomes.
 
 ## Judge Q&A
 
