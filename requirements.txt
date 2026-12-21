@@ -1,7 +1,3 @@
 fastapi
 uvicorn
-sqlalchemy
-httpx
-pytest
-jinja2
-itsdangerous
+
