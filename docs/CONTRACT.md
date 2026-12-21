@@ -1,6 +1,6 @@
 # Engine contract
 
-This document records the current D1-D3 interfaces used by the engine. Tests and
+This document records the current D1-D5 interfaces used by the engine. Tests and
 callers should treat these shapes and behaviors as the compatibility contract.
 
 ## Sandbox runner (D1)
@@ -101,3 +101,19 @@ files are restored from staged backups. CRLF files are matched with normalized
 line endings and retain CRLF after the edit. The function returns changed
 relative paths in edit order. `make_diff(before_dir, after_dir, changed) -> str`
 returns a unified diff for those paths.
+
+## Verifier (D5)
+
+`engine.verifier.VerifyResult` contains `verified: bool`, `reason: str`,
+`after_log: str`, and `diff: str`. `verify_fix(original_dir, bug, proposal,
+baseline_failed) -> VerifyResult` copies the project to a disposable temporary
+directory, excluding VCS, virtual-environment, bytecode, JUnit, and LLM-cache
+files. It hashes `tests/` and root test configuration files before and after
+applying the proposal; any change rejects verification.
+
+The verifier runs tests through `engine.sandbox.run_tests` on the temporary
+copy and parses its JUnit report. A fix is verified only when the target test
+was collected and passed, and no failing test exists outside
+`baseline_failed | {bug.test_id}`. Results include the unified diff and last 40
+stdout lines when available. The temporary copy is removed on every return or
+exception path.
