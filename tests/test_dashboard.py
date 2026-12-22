@@ -1,4 +1,5 @@
 import hashlib
+import re
 from datetime import datetime
 from collections.abc import Generator
 
@@ -93,6 +94,14 @@ def test_projects_page_requires_login_and_shows_company_projects(dashboard_clien
     response = dashboard_client.get("/projects")
     assert response.status_code == 200
     assert "Dashboard Shop" in response.text
+    project_link = re.search(
+        r'<a href="/projects/1" class="project-heading project-link">(.*?)</a>',
+        response.text,
+        re.DOTALL,
+    )
+    assert project_link is not None
+    assert "Dashboard Shop" in project_link.group(1)
+    assert "↗" in project_link.group(1)
     assert "Private Shop" not in response.text
     assert "test verified" in response.text
 

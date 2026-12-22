@@ -9,7 +9,7 @@
   <section class="project-grid" aria-label="Projects">
     {% for project in projects %}
       <article class="card project-card">
-        <div class="project-heading"><div><p class="eyebrow">Project</p><h2><a href="/projects/{{ project.id }}">{{ project.name }}</a></h2></div><span class="project-mark">↗</span></div>
+        <a href="/projects/{{ project.id }}" class="project-heading project-link"><div><p class="eyebrow">Project</p><h2>{{ project.name }}</h2></div><span class="project-mark">↗</span></a>
         <div class="count-grid">
           {% for status in statuses %}
             <div class="count-item"><span class="status-chip {{ status }}">{{ status|replace('_', ' ') }}</span><strong>{{ status_counts[project.id][status] }}</strong></div>
