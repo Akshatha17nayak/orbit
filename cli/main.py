@@ -6,6 +6,8 @@ from typing import Any
 import requests
 import typer
 
+from engine.sandbox import DockerRequiredError, docker_available
+
 app = typer.Typer(no_args_is_help=True)
 
 UPLOAD_ERRORS = {
@@ -164,14 +166,43 @@ def scan(
         help="Remove diffs and evidence before uploading.",
     ),
     no_verify: bool = typer.Option(False, "--no-verify", help="Skip fix verification."),
+    require_docker: bool = typer.Option(
+        False,
+        "--require-docker",
+        help="Stop instead of running tests on the host if Docker is unavailable.",
+    ),
 ) -> None:
     resolved_project = project_dir.resolve()
+    require_docker = require_docker or os.environ.get("REQUIRE_DOCKER", "").strip().lower() in {
+        "1", "true", "yes", "on"
+    }
+    if require_docker and not docker_available():
+        typer.secho(
+            "Docker is required, but Docker or the securefix-sandbox image is unavailable. "
+            "Start Docker Desktop and build the image with: "
+            "docker build -t securefix-sandbox -f engine/Dockerfile.sandbox engine",
+            fg=typer.colors.RED,
+            err=True,
+        )
+        raise typer.Exit(code=1)
     typer.echo("Scanning project...", err=True)
-    report = scan_project(
-        str(resolved_project),
-        use_llm=True,
-        verify=not no_verify,
-    )
+    previous_require_docker = os.environ.get("REQUIRE_DOCKER")
+    try:
+        if require_docker:
+            os.environ["REQUIRE_DOCKER"] = "1"
+        report = scan_project(
+            str(resolved_project),
+            use_llm=True,
+            verify=not no_verify,
+        )
+    except DockerRequiredError as exc:
+        typer.secho(str(exc), fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from exc
+    finally:
+        if previous_require_docker is None:
+            os.environ.pop("REQUIRE_DOCKER", None)
+        else:
+            os.environ["REQUIRE_DOCKER"] = previous_require_docker
 
     try:
         fix_markdown = render_fix_md(report)

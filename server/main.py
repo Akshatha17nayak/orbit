@@ -159,8 +159,9 @@ def _parse_json_text(value: str | None, expected_type: type):
 
 
 @app.get("/")
-def root() -> dict[str, str]:
-    return {"message": "Welcome to SecureFix API"}
+def root(request: Request) -> RedirectResponse:
+    destination = "/projects" if request.session.get("user_id") is not None else "/login"
+    return RedirectResponse(url=destination, status_code=302)
 
 
 @app.get("/health")

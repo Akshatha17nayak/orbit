@@ -17,29 +17,53 @@ class RunResult:
     isolation: str
 
 
+class DockerRequiredError(RuntimeError):
+    """Raised when Docker is required but the sandbox cannot be used."""
+
+
+def _docker_required() -> bool:
+    return os.environ.get("REQUIRE_DOCKER", "").strip().lower() in {
+        "1", "true", "yes", "on"
+    }
+
+
 def docker_available() -> bool:
     """Return True if Docker daemon is reachable and securefix-sandbox image exists."""
     if shutil.which("docker") is None:
         return False
-    info = subprocess.run(
-        ["docker", "info"],
-        capture_output=True,
-        text=True,
-        timeout=15,
-    )
+    try:
+        info = subprocess.run(
+            ["docker", "info"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
     if info.returncode != 0:
         return False
-    inspect = subprocess.run(
-        ["docker", "image", "inspect", "securefix-sandbox"],
-        capture_output=True,
-        text=True,
-        timeout=15,
-    )
+    try:
+        inspect = subprocess.run(
+            ["docker", "image", "inspect", "securefix-sandbox"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
     return inspect.returncode == 0
 
 
 def run_tests(project_dir: str, timeout: int = 60) -> RunResult:
     """Run pytest on a COPY of project_dir inside Docker (preferred) or reduced mode."""
+    use_docker = docker_available()
+    if not use_docker and _docker_required():
+        raise DockerRequiredError(
+            "Docker is required, but Docker or the securefix-sandbox image is unavailable. "
+            "Start Docker Desktop and build the image with: "
+            "docker build -t securefix-sandbox -f engine/Dockerfile.sandbox engine"
+        )
+
     abs_dir = str(Path(project_dir).resolve())
     junit_file = Path(abs_dir) / ".junit.xml"
     if junit_file.exists():
@@ -56,7 +80,7 @@ def run_tests(project_dir: str, timeout: int = 60) -> RunResult:
         "--junitxml=/work/.junit.xml",
     ]
 
-    if docker_available():
+    if use_docker:
         container_name = f"securefix-run-{uuid.uuid4().hex[:12]}"
         cmd = [
             "docker",
@@ -121,7 +145,13 @@ def run_tests(project_dir: str, timeout: int = 60) -> RunResult:
             isolation="docker",
         )
 
-    print("WARNING: Docker sandbox unavailable; running in reduced isolation mode.", file=sys.stderr)
+    print(
+        "\n!!! SECURITY WARNING: Docker sandbox unavailable. "
+        "Running project tests on the host in REDUCED isolation. "
+        "Do not use this mode for untrusted code. !!!\n",
+        file=sys.stderr,
+        flush=True,
+    )
     local_args = [
         sys.executable,
         "-m",
