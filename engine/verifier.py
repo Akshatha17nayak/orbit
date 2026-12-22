@@ -1,5 +1,8 @@
 from dataclasses import dataclass
+from collections import Counter
 import hashlib
+import os
+import subprocess
 from pathlib import Path
 import shutil
 import tempfile
@@ -84,11 +87,22 @@ def _target_test_passed(xml_path: str, test_id: str) -> bool:
     )
 
 
+def _coverage(xml_path):
+    cases, passed = Counter(), Counter()
+    for case in ET.parse(xml_path).getroot().iter("testcase"):
+        name = _test_id_from_case(case)
+        cases[name] += 1
+        if all(case.find(tag) is None for tag in ("failure", "error", "skipped")):
+            passed[name] += 1
+    return cases, passed
+
+
 def verify_fix(
     original_dir: str,
     bug: Bug,
     proposal,
     baseline_failed: set[str],
+    *, browser_baseline=None,
 ) -> VerifyResult:
     """Verify a proposed patch on a disposable copy of original_dir."""
     original_path = Path(original_dir).resolve()
@@ -122,10 +136,29 @@ def verify_fix(
                 diff="",
             )
 
-        result = run_tests(str(temp_dir))
+        expected = {name: (temp_dir / name).read_bytes() for name in changed}
+        result = run_tests(str(temp_dir), frontend=True) if browser_baseline else run_tests(str(temp_dir))
+        if _hash_test_surface(temp_dir) != before_hashes or any(
+                not (temp_dir / name).is_file() or (temp_dir / name).read_bytes() != data
+                for name, data in expected.items()):
+            return VerifyResult(False, "Tests modified the patch or test files", "", "")
         after_log = _tail_lines(result.stdout, 40)
         diff = make_diff(str(original_path), str(temp_dir), changed)
 
+        if os.getenv("SECUREFIX_ENV", "local") == "production":
+            if result.isolation != "docker":
+                return VerifyResult(False, "Isolated verification required", after_log, "")
+            # Only a patch that reproduces the exact tested bytes can be published.
+            with tempfile.TemporaryDirectory() as replay:
+                for name in changed:
+                    dest = Path(replay) / name
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(original_path / name, dest)
+                applied = subprocess.run(["git", "apply", "--whitespace=nowarn", "-"], cwd=replay,
+                                         input=diff, text=True, capture_output=True, timeout=10)
+                if applied.returncode or any((Path(replay) / name).read_bytes() != (temp_dir / name).read_bytes()
+                                             for name in changed):
+                    return VerifyResult(False, "Diff did not reproduce tested files", after_log, "")
         if result.timed_out:
             return VerifyResult(
                 verified=False,
@@ -143,6 +176,12 @@ def verify_fix(
             )
 
         try:
+            if browser_baseline:
+                baseline, passing = _coverage(browser_baseline)
+                current, passed = _coverage(result.junit_path)
+                if (current != baseline or passing - passed or result.exit_code != 0
+                        or (bug.category == "BrowserFailure" and passed != current)):
+                    return VerifyResult(False, "Browser suite incomplete or failing", after_log, diff)
             bugs_after = parse_junit(result.junit_path, str(temp_dir))
             target_fixed = _target_test_passed(result.junit_path, bug.test_id)
         except (OSError, ET.ParseError) as exc:
@@ -158,7 +197,7 @@ def verify_fix(
         new_failures = sorted(failed_after - allowed_failures)
         no_regressions = not new_failures
 
-        if target_fixed and no_regressions:
+        if target_fixed and no_regressions and result.exit_code in (0, 1):
             return VerifyResult(
                 verified=True,
                 reason="target test passes; no new failures",

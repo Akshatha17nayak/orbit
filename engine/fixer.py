@@ -1,11 +1,13 @@
 from dataclasses import dataclass
 import json
+import math
 from pathlib import Path
 import re
 import warnings
 
 from engine.llm import complete
 from engine.models import Bug
+from engine.policy import source
 
 SYSTEM_PROMPT = (
     "Return ONLY JSON with keys root_cause, severity (low|medium|high), "
@@ -63,7 +65,7 @@ def build_prompt(bug: Bug, project_dir: str, extra_hint: str = "") -> tuple[str,
 
     test_file_rel = bug.test_id.split("::", 1)[0] if "::" in bug.test_id else ""
     test_path = proj / test_file_rel
-    if test_file_rel and test_path.is_file():
+    if test_file_rel and source(proj, test_file_rel):
         parts.append(f"Failing test ({test_file_rel}):\n{_redact_text(_read_numbered(test_path))}")
 
     allowed = list(dict.fromkeys(bug.related_files or ([bug.file] if bug.file else [])))
@@ -72,13 +74,13 @@ def build_prompt(bug: Bug, project_dir: str, extra_hint: str = "") -> tuple[str,
         if rel_clean.startswith("tests/"):
             continue
         file_path = proj / rel_clean
-        if file_path.is_file():
+        if source(proj, rel_clean):
             parts.append(f"File {rel_clean}:\n{_redact_text(_read_numbered(file_path))}")
 
     if extra_hint:
         parts.append(f"Retry hint: {_redact_text(extra_hint)}")
 
-    return SYSTEM_PROMPT, "\n\n".join(parts)
+    return SYSTEM_PROMPT, _redact_text("\n\n".join(parts))
 
 
 def _strip_fences(raw: str) -> str:
@@ -125,7 +127,7 @@ def _parse_and_validate(raw: str, allowed_files: set[str]) -> FixProposal:
         confidence = float(data.get("confidence", 0.5))
     except (TypeError, ValueError):
         confidence = 0.5
-    confidence = max(0.0, min(1.0, confidence))
+    confidence = confidence if math.isfinite(confidence) and 0 <= confidence <= 1 else 0.0
 
     root_cause = str(data.get("root_cause", "")).strip()
     design_note = str(data.get("design_note", "")).strip()
@@ -146,7 +148,7 @@ def propose_fix(bug: Bug, project_dir: str, extra_hint: str = "") -> FixProposal
     allowed_files = {
         f.replace("\\", "/")
         for f in (bug.related_files or ([bug.file] if bug.file else []))
-        if not f.replace("\\", "/").startswith("tests/")
+        if source(project_dir, f) and not f.replace("\\", "/").startswith("tests/")
     }
     system, user = build_prompt(bug, project_dir, extra_hint=extra_hint)
 

@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -42,12 +43,13 @@ def cli(
 def scan_project(
     project_dir: str,
     *,
-    use_llm: bool = True,
+    use_llm: bool = False,
     verify: bool = True,
+    frontend: bool = False,
 ) -> dict[str, Any]:
     from engine.pipeline import scan_project as run_scan
 
-    return run_scan(project_dir, use_llm=use_llm, verify=verify)
+    return run_scan(project_dir, use_llm=use_llm, verify=verify, frontend=frontend)
 
 
 def render_fix_md(report: dict[str, Any]) -> str:
@@ -128,7 +130,9 @@ def _ingest_payload(report: dict[str, Any]) -> dict[str, Any]:
             report.get("tool_version", "0.1.0"),
         ),
         "summary": report.get("summary", {}),
-        "bugs": report.get("bugs", []),
+        "revision": report.get("revision"),
+        "bugs": [{k: v for k, v in b.items() if k not in {"trace", "message", "related_files"}}
+                 for b in report.get("bugs", [])],
     }
 
 
@@ -154,6 +158,18 @@ def _upload(report: dict[str, Any], config: dict[str, str]) -> None:
     typer.echo("Report uploaded.")
 
 
+def clean_revision(project: Path) -> str | None:
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=project,
+                                       stderr=subprocess.DEVNULL, text=True).strip()
+    try:
+        if not git("rev-parse", "--show-prefix") and git("status", "--porcelain") in {"", "?? fix.md"}:
+            return git("rev-parse", "HEAD")
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    return None
+
+
 @app.command()
 def scan(
     project_dir: Path = typer.Argument(..., exists=True, file_okay=False, dir_okay=True),
@@ -163,15 +179,24 @@ def scan(
         "--metadata-only",
         help="Remove diffs and evidence before uploading.",
     ),
-    no_verify: bool = typer.Option(False, "--no-verify", help="Skip fix verification."),
+    frontend: bool = typer.Option(False, "--frontend", help="Verify marked JS and JSX failures with browser tests."),
+    ai_fallback: bool = typer.Option(False, "--ai-fallback", help="Allow AI only for unmatched failures."),
+    no_verify: bool = typer.Option(False, "--no-verify", help="Detect only. No edits or AI calls."),
 ) -> None:
     resolved_project = project_dir.resolve()
     typer.echo("Scanning project...", err=True)
+    revision = clean_revision(resolved_project) if not no_upload and not metadata_only else None
     report = scan_project(
         str(resolved_project),
-        use_llm=True,
+        use_llm=ai_fallback and not no_verify,
         verify=not no_verify,
+        frontend=frontend,
     )
+
+    if revision and revision == clean_revision(resolved_project):
+        report["revision"] = revision
+    elif not no_upload and not metadata_only:
+        typer.echo("PR creation skipped. Scan a clean Git repository root.", err=True)
 
     try:
         fix_markdown = render_fix_md(report)
@@ -183,6 +208,8 @@ def scan(
 
     typer.echo(f"Fix report: {fix_path}")
     typer.echo(_summary(report))
+    metrics = report.get("summary", {})
+    typer.echo(f"AI calls: {metrics.get('calls', 0)} | Verified rule fixes: {metrics.get('verified_by_rule', 0)}")
 
     if no_upload:
         typer.echo("Upload skipped.")
@@ -190,7 +217,7 @@ def scan(
 
     if metadata_only:
         for bug in report.get("bugs", []):
-            for field in ("diff", "evidence_before", "evidence_after"):
+            for field in ("diff", "evidence_before", "evidence_after", "root_cause", "design_note", "verify_reason"):
                 bug[field] = ""
 
     try:

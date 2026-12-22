@@ -1,0 +1,5 @@
+FROM python:3.13-slim
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers
+RUN pip install --no-cache-dir pytest playwright==1.66.1 \
+    && python -m playwright install --with-deps chromium \
+    && chmod -R a+rX /opt/pw-browsers

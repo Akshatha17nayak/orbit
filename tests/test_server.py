@@ -37,7 +37,7 @@ def test_database_tables_can_be_created() -> None:
     try:
         Base.metadata.create_all(bind=test_engine)
         table_names = set(inspect(test_engine).get_table_names())
-        assert table_names == {"companies", "users", "projects", "scans", "bugs"}
+        assert table_names == {"companies", "users", "projects", "scans", "bugs", "pull_requests", "activity", "tasks"}
     finally:
         Base.metadata.drop_all(bind=test_engine)
         test_engine.dispose()

@@ -15,7 +15,7 @@ _ASSIGNMENT_RE = re.compile(
     re.IGNORECASE,
 )
 _PREFIX_RE = re.compile(
-    r"(?<![A-Za-z0-9])(?:sk_live_|sk-|ghp_|AKIA)[A-Za-z0-9_-]+"
+    r"(?<![A-Za-z0-9])(?:sk_live_|sk-|github_pat_|gh[pousr]_|AKIA)[A-Za-z0-9_-]+"
 )
 _BEARER_RE = re.compile(
     r"(?i)(\bBearer\s+)([A-Za-z0-9._~+/-]+=*)"

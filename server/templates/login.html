@@ -1,15 +1,17 @@
 {% extends "base.html" %}
 {% block title %}Log in · SecureFix{% endblock %}
 {% block content %}
-<section class="card" style="max-width: 440px; margin: 5vh auto;">
+<section class="card login">
+  <p class="eyebrow">Team workspace</p>
   <h1>Log in to SecureFix</h1>
   <p>Use your team account to review project scans.</p>
-  <form method="post" action="/login">
+  {% if oauth_enabled() %}<a class="download-link" href="/auth/github">Continue with GitHub</a>{% endif %}
+  {% if not production %}<form method="post" action="/login">
     <label for="email">Email</label>
     <input id="email" name="email" type="email" autocomplete="username" required>
     <label for="password">Password</label>
     <input id="password" name="password" type="password" autocomplete="current-password" required>
     <button type="submit">Log in</button>
-  </form>
+  </form>{% elif not oauth_enabled() %}<p>Ask your administrator to configure GitHub sign-in.</p>{% endif %}
 </section>
 {% endblock %}

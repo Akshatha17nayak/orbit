@@ -1,7 +1,7 @@
 import hashlib
 import hmac
 import secrets
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from sqlalchemy import CheckConstraint, DateTime, Float, ForeignKey, Integer, JSON, String
@@ -110,6 +110,7 @@ class Bug(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     scan_id: Mapped[str] = mapped_column(ForeignKey("scans.id"), nullable=False)
     category: Mapped[str] = mapped_column(String(255), nullable=False)
+    complexity: Mapped[str] = mapped_column(default="unknown", server_default="unknown")
     severity: Mapped[str] = mapped_column(String(16), nullable=False)
     file: Mapped[str] = mapped_column(String(1024), nullable=False)
     line: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
@@ -140,3 +141,39 @@ class Bug(Base):
     decision_maker: Mapped[Optional["User"]] = relationship(
         back_populates="decided_bugs", foreign_keys=[decided_by]
     )
+
+
+class PullRequest(Base):
+    __tablename__ = "pull_requests"
+
+    bug_id: Mapped[str] = mapped_column(ForeignKey("bugs.id"), primary_key=True)
+    target: Mapped[str]
+    revision: Mapped[str]
+    verified_digest: Mapped[Optional[str]]
+    url: Mapped[Optional[str]]
+    error: Mapped[Optional[str]]
+
+
+class Task(Base):
+    """Durable scan and publication requests, leased by one worker at a time."""
+    __tablename__ = "tasks"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    kind: Mapped[str]
+    target: Mapped[str]
+    bug_id: Mapped[Optional[str]]
+    state: Mapped[str] = mapped_column(default="queued", index=True)
+    stage: Mapped[str] = mapped_column(default="Waiting for worker")
+    attempts: Mapped[int] = mapped_column(default=0)
+    created: Mapped[datetime] = mapped_column(default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    lease: Mapped[Optional[datetime]]
+    active_key: Mapped[Optional[str]] = mapped_column(unique=True)
+
+
+class Activity(Base):
+    __tablename__ = "activity"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    actor: Mapped[str]
+    event: Mapped[str]
+    created: Mapped[datetime] = mapped_column(default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))

@@ -119,3 +119,22 @@ def test_signed_out_user_redirects_and_junior_is_forbidden(auth_client: TestClie
         "/login", data={"email": "junior@test.com", "password": "demo123"}
     )
     assert auth_client.get("/__auth-test/senior").status_code == 403
+
+
+def test_github_numeric_id_login_and_invalid_state(auth_client, monkeypatch):
+    from server import access
+    from urllib.parse import urlparse, parse_qs
+    from unittest.mock import Mock
+    monkeypatch.setattr(access, "ORIGIN", "https://test.example")
+    monkeypatch.setenv("GITHUB_CLIENT_ID", "client")
+    monkeypatch.setenv("GITHUB_CLIENT_SECRET", "secret")
+    monkeypatch.setenv("SECUREFIX_IDENTITIES", '{"789":"lead@test.com"}')
+    monkeypatch.setattr(access.requests, "post", Mock(return_value=Mock(json=lambda: {"access_token": "one-use"})))
+    monkeypatch.setattr(access.requests, "get", Mock(return_value=Mock(json=lambda: {"id": 789})))
+    assert auth_client.get("/auth/callback?code=a&state=bad").status_code == 403
+    response = auth_client.get("/auth/github", follow_redirects=False)
+    state = parse_qs(urlparse(response.headers["location"]).query)["state"][0]
+    result = auth_client.get(f"/auth/callback?code=a&state={state}", follow_redirects=False)
+    assert result.status_code == 303
+    assert "one-use" not in result.headers["set-cookie"]
+    assert auth_client.get("/projects").status_code == 200

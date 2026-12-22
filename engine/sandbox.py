@@ -17,7 +17,7 @@ class RunResult:
     isolation: str
 
 
-def docker_available() -> bool:
+def docker_available(image="securefix-sandbox") -> bool:
     """Return True if Docker daemon is reachable and securefix-sandbox image exists."""
     if shutil.which("docker") is None:
         return False
@@ -30,7 +30,7 @@ def docker_available() -> bool:
     if info.returncode != 0:
         return False
     inspect = subprocess.run(
-        ["docker", "image", "inspect", "securefix-sandbox"],
+        ["docker", "image", "inspect", image],
         capture_output=True,
         text=True,
         timeout=15,
@@ -38,7 +38,7 @@ def docker_available() -> bool:
     return inspect.returncode == 0
 
 
-def run_tests(project_dir: str, timeout: int = 60) -> RunResult:
+def run_tests(project_dir: str, timeout: int = 60, *, frontend=False) -> RunResult:
     """Run pytest on a COPY of project_dir inside Docker (preferred) or reduced mode."""
     abs_dir = str(Path(project_dir).resolve())
     junit_file = Path(abs_dir) / ".junit.xml"
@@ -56,7 +56,14 @@ def run_tests(project_dir: str, timeout: int = 60) -> RunResult:
         "--junitxml=/work/.junit.xml",
     ]
 
-    if docker_available():
+    if frontend:
+        pytest_args.extend(["-o", "junit_family=legacy"])
+    production = os.getenv("SECUREFIX_ENV", "local") != "local"
+    image = "securefix-browser" if frontend else "securefix-sandbox"
+    available = docker_available(image) if frontend else docker_available()
+    if available:
+        memory = "1g" if frontend else "512m"
+        junit_file.touch(mode=0o600)
         container_name = f"securefix-run-{uuid.uuid4().hex[:12]}"
         cmd = [
             "docker",
@@ -68,11 +75,13 @@ def run_tests(project_dir: str, timeout: int = 60) -> RunResult:
             "none",
             "--read-only",
             "--tmpfs",
-            "/tmp:rw,size=64m",
+            "/tmp:rw,size=256m" if frontend else "/tmp:rw,size=64m",
+            "-e", "HOME=/tmp",
+            "--ulimit", "fsize=16777216:16777216",
             "--memory",
-            "512m",
+            memory,
             "--memory-swap",
-            "512m",
+            memory,
             "--cpus",
             "1",
             "--pids-limit",
@@ -84,10 +93,12 @@ def run_tests(project_dir: str, timeout: int = 60) -> RunResult:
             "-e",
             "PYTHONDONTWRITEBYTECODE=1",
             "-v",
-            f"{abs_dir}:/work",
+            f"{abs_dir}:/work:ro",
+            "-v", f"{abs_dir}/.junit.xml:/work/.junit.xml:rw",
+            "--user", f"{os.getuid()}:{os.getgid()}",
             "-w",
             "/work",
-            "securefix-sandbox",
+            image,
             *pytest_args,
         ]
         try:
@@ -116,11 +127,13 @@ def run_tests(project_dir: str, timeout: int = 60) -> RunResult:
             exit_code=exit_code,
             stdout=stdout,
             stderr=stderr,
-            junit_path=str(junit_file) if junit_file.exists() else None,
+            junit_path=str(junit_file) if junit_file.exists() and junit_file.stat().st_size else None,
             timed_out=timed_out,
             isolation="docker",
         )
 
+    if production:
+        raise RuntimeError(f"Production scans require the {image} Docker image")
     print("WARNING: Docker sandbox unavailable; running in reduced isolation mode.", file=sys.stderr)
     local_args = [
         sys.executable,
@@ -132,7 +145,13 @@ def run_tests(project_dir: str, timeout: int = 60) -> RunResult:
         "no:cacheprovider",
         f"--junitxml={junit_file}",
     ]
-    env = os.environ.copy()
+    env = {key: os.environ[key] for key in ("PATH", "LANG", "SYSTEMROOT") if key in os.environ}
+    env.update(HOME=abs_dir, PYTEST_DISABLE_PLUGIN_AUTOLOAD="1")
+    if frontend:
+        local_args.extend(["-o", "junit_family=legacy"])
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            env["PLAYWRIGHT_BROWSERS_PATH"] = str(Path(pw.chromium.executable_path).parents[2])
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     try:
         proc = subprocess.run(
@@ -156,7 +175,7 @@ def run_tests(project_dir: str, timeout: int = 60) -> RunResult:
         exit_code=exit_code,
         stdout=stdout,
         stderr=stderr,
-        junit_path=str(junit_file) if junit_file.exists() else None,
+        junit_path=str(junit_file) if junit_file.exists() and junit_file.stat().st_size else None,
         timed_out=timed_out,
         isolation="reduced",
     )

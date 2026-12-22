@@ -6,7 +6,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -17,19 +17,38 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from server.auth import authenticate_user, require_role, require_user
 from server.db import get_db
-from server.models import Bug, Project, Scan, User
+from server import pulls, access, github, hooks
+from server.models import Task, Activity
+from server.review import paired_lines
+from server.config import PRODUCTION, SECRET
+from server.queueing import enqueue, schedule, record
+from engine.policy import route
+from engine.redact import redact
+from server.models import PullRequest, Bug, Project, Scan, User
 
 
 app = FastAPI(title="SecureFix API")
 app.add_middleware(
     SessionMiddleware,
-    secret_key=os.environ.get(
-        "SESSION_SECRET", "securefix-development-session-secret-change-me"
-    ),
+    secret_key=SECRET, max_age=28800,
     same_site="lax",
-    https_only=False,
+    https_only=PRODUCTION,
 )
 templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent / "templates"))
+app.middleware("http")(access.security)
+app.include_router(access.router)
+app.include_router(hooks.router)
+templates.env.globals.update(production=PRODUCTION, oauth_enabled=access.oauth_enabled, route=route)
+
+
+@app.get("/ready")
+def ready(db: Session = Depends(get_db)):
+    db.execute(select(Task.id).limit(1))
+    if PRODUCTION and not access.oauth_enabled():
+        raise HTTPException(503, "GitHub login unavailable")
+    return {"ready": True}
+
+
 MAX_REPORT_BYTES = 2 * 1024 * 1024
 
 
@@ -38,6 +57,8 @@ class ReportBug(BaseModel):
 
     id: UUID
     category: str
+    method: str = Field(default="detection", pattern="^(detection|ai|rule)$")
+    complexity: str = Field(default="unknown", pattern="^(unknown|easy|medium|hard)$")
     severity: str = Field(pattern=r"^(low|medium|high)$")
     file: str
     line: int | None = None
@@ -60,6 +81,7 @@ class IngestReport(BaseModel):
     model_config = ConfigDict(extra="ignore", strict=True)
 
     schema_version: int = Field(ge=1, le=1)
+    revision: str | None = Field(default=None, pattern=r"^[0-9a-f]{40}$")
     scan_id: UUID
     started_at: datetime
     duration_s: float = Field(ge=0)
@@ -88,7 +110,9 @@ def _flash(request: Request, message: str, category: str = "info") -> None:
 
 
 @app.get("/")
-def root() -> dict[str, str]:
+def root(request: Request):
+    if "text/html" in request.headers.get("accept", ""):
+        return RedirectResponse("/projects", 303)
     return {"message": "Welcome to SecureFix API"}
 
 
@@ -103,8 +127,9 @@ def api_info() -> dict[str, str]:
 
 
 @app.get("/login")
-def login_page(request: Request):
-    if request.session.get("user_id") is not None:
+def login_page(request: Request, db: Session = Depends(get_db)):
+    from server.auth import current_user
+    if request.session.get("user_id") is not None and current_user(request, db):
         return RedirectResponse(url="/projects", status_code=303)
     return templates.TemplateResponse(
         request=request,
@@ -115,6 +140,8 @@ def login_page(request: Request):
 
 @app.post("/login")
 async def login(request: Request, db: Session = Depends(get_db)):
+    if PRODUCTION:
+        raise HTTPException(403, "Use GitHub sign-in")
     # Parse ordinary browser form data without requiring the multipart package.
     form_body = (await request.body()).decode("utf-8", errors="replace")
     form = parse_qs(form_body, keep_blank_values=True)
@@ -143,6 +170,37 @@ BUG_STATUSES = (
     "test_verified",
     "fix_failed",
 )
+
+
+@app.get("/workspace")
+def workspace(request: Request, view: str = "overview",
+              current_user: User = Depends(require_role("lead", "senior")), db: Session = Depends(get_db)):
+    if view not in {"overview", "activity", "pulls", "approvals", "team", "scans"}:
+        raise HTTPException(404)
+    projects = db.scalars(select(Project).filter_by(company_id=current_user.company_id)).all()
+    names = {p.id: p.name for p in projects}
+    context = {"current_user": current_user, "view": view, "names": names}
+    if view == "team":
+        context["team"] = db.scalars(select(User).filter_by(company_id=current_user.company_id)).all()
+    elif view == "activity":
+        context["events"] = db.scalars(select(Activity).where(Activity.project_id.in_(names))
+                                       .order_by(Activity.id.desc()).limit(100)).all()
+    elif view in {"pulls", "approvals"}:
+        query = (select(Bug, PullRequest, Project.name).join(PullRequest, PullRequest.bug_id == Bug.id)
+                 .join(Scan, Scan.id == Bug.scan_id).join(Project, Project.id == Scan.project_id)
+                 .where(Project.company_id == current_user.company_id).order_by(Scan.started_at.desc()))
+        if view == "pulls":
+            context["reviews"] = db.execute(query.where(PullRequest.url.is_not(None)).limit(100)).all()
+        else:
+            context["reviews"] = [row for row in db.execute(query.where(
+                PullRequest.url.is_(None), Bug.decision == "none")) if route(row[0]) == "approval"]
+    else:
+        query = select(Scan).where(Scan.project_id.in_(names)).order_by(Scan.started_at.desc())
+        if view == "scans":
+            context["scans"] = db.scalars(query.limit(100)).all()
+        else:
+            context["latest"] = [(p, db.scalar(query.where(Scan.project_id == p.id).limit(1))) for p in projects]
+    return templates.TemplateResponse(request=request, name="workspace.html", context=context)
 
 
 @app.get("/projects")
@@ -191,6 +249,7 @@ def project_detail_page(
     project_id: int,
     request: Request,
     status: str | None = None,
+    scan_id: str | None = None,
     current_user: User = Depends(require_user),
     db: Session = Depends(get_db),
 ):
@@ -210,9 +269,19 @@ def project_detail_page(
     )
     if current_user.role == "junior":
         bugs_query = bugs_query.where(Bug.assignee_id == current_user.id)
+    selected_scan = None
+    if scan_id:
+        selected_scan = db.get(Scan, scan_id)
+        if not selected_scan or selected_scan.project_id != project.id or current_user.role == "junior":
+            raise HTTPException(404, "Scan not found")
+        bugs_query = bugs_query.where(Bug.scan_id == scan_id)
     if status:
         bugs_query = bugs_query.where(Bug.status == status)
     bugs = db.scalars(bugs_query).all()
+    target = pulls.target_for(project.id)
+    jobs = db.scalars(select(PullRequest).where(
+        PullRequest.bug_id.in_([bug.id for bug in bugs])
+    )).all() if target and bugs else []
 
     return templates.TemplateResponse(
         request=request,
@@ -222,10 +291,52 @@ def project_detail_page(
             "project": project,
             "bugs": bugs,
             "statuses": BUG_STATUSES,
+            "jobs": {job.bug_id: job for job in jobs},
+            "target": target,
+            "has_token": github.configured(project.id),
+            "tasks": db.scalars(select(Task).filter_by(project_id=project.id).order_by(Task.id.desc()).limit(8)).all(),
+            "events": db.scalars(select(Activity).filter_by(project_id=project.id).order_by(Activity.id.desc()).limit(12)).all(),
+            "history": db.scalars(select(Scan).filter_by(project_id=project.id).order_by(Scan.started_at.desc()).limit(8)).all(),
+            "selected_scan": selected_scan,
             "selected_status": status or "",
             "flash_messages": _take_flash_messages(request),
         },
     )
+
+
+@app.post("/projects/{project_id}/scan")
+def request_scan(project_id: int, request: Request, current_user: User = Depends(require_role("lead", "senior")),
+                 db: Session = Depends(get_db)):
+    project = db.get(Project, project_id)
+    if not project or project.company_id != current_user.company_id:
+        raise HTTPException(404, "Project not found")
+    target = pulls.target_for(project_id)
+    if not PRODUCTION or not target or not github.configured(project_id):
+        raise HTTPException(409, "Configure a production worker and GitHub App first")
+    if not enqueue(db, project_id, target):
+        raise HTTPException(409, "Scan already running")
+    record(db, project_id, current_user.name, "Requested a scan")
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Scan already running") from None
+    return RedirectResponse(f"/projects/{project_id}", 303)
+
+
+@app.post("/projects/{project_id}/github/check")
+def github_check(
+    project_id: int,
+    request: Request,
+    current_user: User = Depends(require_role("lead", "senior")),
+    db: Session = Depends(get_db),
+):
+    project = db.get(Project, project_id)
+    if not project or project.company_id != current_user.company_id:
+        raise HTTPException(status_code=404, detail="Project not found")
+    ok, message = pulls.check_connection(project_id)
+    _flash(request, message, "success" if ok else "error")
+    return RedirectResponse(url=f"/projects/{project_id}", status_code=303)
 
 
 @app.get("/bugs/{bug_id}")
@@ -264,6 +375,9 @@ def bug_detail_page(
             "current_user": current_user,
             "bug": bug,
             "statuses": BUG_STATUSES,
+            "pull": db.get(PullRequest, bug.id) if pulls.target_for(bug.scan.project_id) else None,
+            "eligible": pulls.eligible(bug),
+            "comparison": paired_lines(diff_lines),
             "diff_lines": diff_lines,
             "juniors": juniors,
             "flash_messages": _take_flash_messages(request),
@@ -315,6 +429,7 @@ async def assign_bug(
         _flash(request, "The selected assignee must be a junior in your company.", "error")
         return RedirectResponse(url=f"/bugs/{bug_id}", status_code=303)
 
+    record(db, bug.scan.project_id, current_user.name, f"Assigned {bug.id} to {assignee.name}")
     bug.assignee_id = assignee.id
     db.commit()
     _flash(request, f"Bug assigned to {assignee.name}.", "success")
@@ -323,6 +438,7 @@ async def assign_bug(
 
 @app.post("/bugs/{bug_id}/decision")
 async def decide_bug(
+    background: BackgroundTasks,
     bug_id: str,
     request: Request,
     current_user: User = Depends(require_role("lead", "senior")),
@@ -345,8 +461,31 @@ async def decide_bug(
         bug.decision = decision
         bug.decision_comment = comment or None
         bug.decided_by = current_user.id
+        record(db, bug.scan.project_id, current_user.name, f"{decision.title()} {bug.id}")
+        job = db.get(PullRequest, bug.id)
+        if job and not job.url and pulls.eligible(bug):
+            schedule(db, background, bug.scan.project_id, job.target, bug.id)
         db.commit()
         _flash(request, f"Decision saved: {decision}.", "success")
+    return RedirectResponse(url=f"/bugs/{bug_id}", status_code=303)
+
+
+@app.post("/bugs/{bug_id}/pull")
+def retry_pull(
+    bug_id: str,
+    background: BackgroundTasks,
+    current_user: User = Depends(require_role("lead", "senior")),
+    db: Session = Depends(get_db),
+):
+    bug = _company_bug(db, bug_id, current_user.company_id)
+    if not bug:
+        raise HTTPException(status_code=404, detail="Bug not found")
+    job = db.get(PullRequest, bug_id)
+    if not job or job.url or not pulls.eligible(bug):
+        raise HTTPException(status_code=409, detail="Fix is not eligible")
+    schedule(db, background, bug.scan.project_id, job.target, bug.id)
+    record(db, bug.scan.project_id, current_user.name, f"Retried {bug.id}")
+    db.commit()
     return RedirectResponse(url=f"/bugs/{bug_id}", status_code=303)
 
 
@@ -441,6 +580,7 @@ def download_fix(
     },
 )
 async def ingest_report(
+    background: BackgroundTasks,
     request: Request,
     authorization: str | None = Header(
         default=None,
@@ -481,10 +621,32 @@ async def ingest_report(
     except ValidationError as error:
         raise HTTPException(status_code=422, detail=error.errors()) from None
 
+    return store_report(db, project, report, background)
+
+
+def store_report(db, project, report, background=None, *, worker=False):
     scan_id = str(report.scan_id)
     if db.get(Scan, scan_id) is not None:
         raise HTTPException(status_code=409, detail="Scan ID already exists")
 
+    if PRODUCTION:
+        for finding in report.bugs:
+            for key in ("evidence_before", "evidence_after", "root_cause", "design_note", "verify_reason"):
+                setattr(finding, key, redact(getattr(finding, key)))
+            if redact(finding.diff) != finding.diff:
+                finding.diff = ""
+                finding.verify_reason = "Patch withheld by secret detection. Manual review required."
+    summary = {**report.summary, "source": "worker" if worker else "client",
+               "methods": {str(b.id): b.method for b in report.bugs}}
+    if report.isolation == "ci":
+        if report.revision or any(b.diff or b.status != "reproduced" for b in report.bugs):
+            raise HTTPException(422, "CI reports are detection only")
+        for key in ("tests", "failed", "passed", "skipped"):
+            if type(summary.get(key)) is not int or summary[key] < 0:
+                raise HTTPException(422, "Invalid CI counts")
+        if summary["tests"] != summary["failed"] + summary["passed"] + summary["skipped"]:
+            raise HTTPException(422, "Inconsistent CI counts")
+        summary.update(source="CI", total=len(report.bugs), mode="ai-free", calls=0)
     scan = Scan(
         id=scan_id,
         project_id=project.id,
@@ -496,7 +658,7 @@ async def ingest_report(
         duration_s=report.duration_s,
         isolation=report.isolation,
         tool_version=report.tool_version,
-        summary_json=report.summary,
+        summary_json=summary,
     )
     db.add(scan)
     db.add_all(
@@ -504,7 +666,7 @@ async def ingest_report(
             id=str(bug.id),
             scan_id=scan_id,
             category=bug.category,
-            severity=bug.severity,
+            severity=bug.severity, complexity=bug.complexity,
             file=bug.file,
             line=bug.line,
             function=bug.function,
@@ -523,6 +685,28 @@ async def ingest_report(
         )
         for bug in report.bugs
     )
+    # PostgreSQL enforces foreign keys immediately. Persist parent rows first.
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Scan or bug ID already exists") from None
+    target = pulls.target_for(project.id)
+    trusted = worker and report.isolation == "docker"
+    record(db, project.id, "Worker" if worker else "CLI", f"Recorded scan {scan_id}")
+    if target and report.revision and (trusted or not PRODUCTION):
+        for finding in report.bugs:
+            if finding.file.endswith((".js", ".jsx")) and not (PRODUCTION and trusted):
+                continue
+            if (finding.status == "test_verified" and finding.diff.strip()
+                    and route(finding) != "manual"
+                    and (not PRODUCTION or (finding.complexity in {"easy", "medium"}
+                         and (finding.llm_confidence is not None or finding.method == "rule") and redact(finding.diff) == finding.diff))):
+                db.add(PullRequest(bug_id=str(finding.id), target=target,
+                                   revision=report.revision,
+                                   verified_digest=pulls.digest(target, report.revision, finding.diff) if trusted else None))
+                if route(finding) == "automatic":
+                    schedule(db, background, project.id, target, str(finding.id))
     try:
         db.commit()
     except IntegrityError:

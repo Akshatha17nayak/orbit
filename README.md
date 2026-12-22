@@ -1,3 +1,16 @@
+# SecureFix quick start
+
+Try a verified JavaScript repair with
+`.venv/bin/python -m scripts.github_demo --local --browser --open`.
+See [CI monitoring and Playwright](CI.md) for the GitHub Action and browser tests.
+Scans use deterministic rules by default. Pass `--ai-fallback` to the CLI scan
+or set `SECUREFIX_AI_MODE=fallback` on the worker to opt in to model calls.
+
+Run `.venv/bin/python -m scripts.github_demo --local --open` or double-click
+**Start SecureFix.command** on macOS. This demo works without Docker or GitHub.
+For production settings, trusted worker publishing, migrations and pilot checks,
+follow [DEPLOYMENT.md](DEPLOYMENT.md). The PAT workflow below is local only.
+
 <div align="center">
 
 # 🪐 ORBIT ’26
@@ -1202,3 +1215,88 @@ In Association with **ICBS Department**
 **St Joseph Engineering College, Mangaluru**
 
 </div>
+
+## Local GitHub pull requests
+
+Each configured project publishes one PR per verified low-severity fix.
+Medium fixes wait for a lead or senior to approve in the bug dashboard.
+High severity stays manual. Severity is the existing model rating, not a
+separate difficulty estimate. The scanner can still propose high-severity
+diffs locally. GitHub handles final review and merging.
+
+From the Orbit root, add the PR tracking table once to an existing database
+without resetting its data, using the migration tools:
+
+```sh
+.venv/bin/python -m pip install -r requirements-production.txt
+.venv/bin/python -m alembic upgrade head
+```
+
+On the API server install Git and configure the target using the numeric
+project ID from /projects/<id>. For example, project 1 could use
+`SECUREFIX_GITHUB_1=team/shop:main`. Supply `SECUREFIX_GITHUB_TOKEN` through
+server secrets with Contents and Pull requests read/write access limited to
+the target repository. Restart the server. Leave the target unset to disable.
+Use a private SESSION_SECRET and trusted scanner credentials. Anyone holding
+the project upload token can submit a report claiming verification and trigger
+branch creation. Keep publishing credentials separate from scanned code.
+Require lead review and CI in GitHub branch rules. No automatic merge occurs.
+
+Run the usual CLI scan against a clean Git root at the configured remote
+branch tip. An untracked fix.md from a prior scan is allowed. Local-only,
+metadata-only and unverified scans cannot publish. Only modifications to
+existing regular Python source files are supported. The publisher uses a
+temporary bare Git repository and pushes to securefix/<patch-fingerprint>.
+
+Refresh the bug page for the PR link or publication error. Leads and seniors
+can retry interrupted jobs there. Rescan if the base moved. Retries reuse
+the same branch and look for an existing PR, including closed PRs. A failed
+GitHub request can leave a branch behind. Rejecting a published fix does
+not close its PR. Close it in GitHub.
+
+### Try a real pull request with an isolated demo
+
+1. Create a **new empty private repository** at https://github.com/new. Leave README, license and .gitignore unchecked. Use an account where you can push branches and open pull requests.
+2. Open https://github.com/settings/personal-access-tokens/new. Choose the repository owner, a short expiration and only the new repository. Grant **Contents** and **Pull requests** read and write. Keep the token in a password manager.
+3. From the Orbit root, run the following with your own owner and repository name.
+
+```sh
+.venv/bin/python -m scripts.github_demo OWNER/securefix-demo
+```
+
+The demo runs a failing test, uses a fixed low-severity proposal and runs the
+test again on a copy. After verification, confirm the target and paste the
+token at the hidden terminal prompt. The script checks for an empty remote,
+pushes the failing fixture to main, submits a report to the local API and
+opens a real PR. The demo uses a temporary database and a one-time server
+session. It leaves your SecureFix database and CLI login alone.
+
+Open the printed local URL and sign in with the temporary credentials shown
+in the terminal. Select Cart demo, check the connection, and open the PR.
+In Files changed, only cart.py should change from addition to multiplication.
+The failing test stays unchanged. GitHub keeps the repo and PR after Ctrl+C.
+Revoke the token when finished. Close the PR or remove the disposable repo
+yourself if desired.
+
+Each run requires a fresh empty repo and a token with access to that repo.
+Use --mode medium to test approval from the bug page, --mode high to check
+manual handling, or --mode ai to call your configured model using local.env
+(LLM_API_KEY and provider settings). AI severity and verification can vary.
+The first three modes exercise real tests and Git with a deterministic fix.
+
+For a regular server started from the Orbit root, apply the table migration
+above if upgrading, then use a separate terminal from the scanner. For bash:
+
+```bash
+export SECUREFIX_GITHUB_1=OWNER/REPO:main
+read -rsp 'GitHub token: ' SECUREFIX_GITHUB_TOKEN
+echo
+export SECUREFIX_GITHUB_TOKEN
+.venv/bin/python -m uvicorn server.main:app --host 127.0.0.1
+```
+
+Use a private SESSION_SECRET. Sign in as lead or senior, open the project
+and choose Check connection. In the scanner terminal, use the SecureFix
+project upload token for CLI login, then run
+`.venv/bin/python -m cli.main scan /path/to/clean/checkout`. Never put the
+GitHub token in the scanned repository, CLI login, or test environment.

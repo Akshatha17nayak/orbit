@@ -7,3 +7,12 @@ __pycache__/
 .junit.xml
 .env
 local.env
+local.env*
+.env.*
+*.pem
+*.key
+*.db-*
+/playwright.xml
+/test-results/
+/playwright-report/
+node_modules/

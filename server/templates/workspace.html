@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Workspace · SecureFix{% endblock %}
+{% block content %}
+<header class="page-heading"><div><p class="eyebrow">{{ current_user.company.name }}</p><h1>Workspace</h1></div><a href="/projects">View projects →</a></header>
+<div class="workspace">
+  <aside class="card menu">
+    {% for key, name in [('overview','Overview'),('scans','Scans'),('approvals','Pending approvals'),('pulls','Pull requests'),('activity','Notifications'),('team','Team members')] %}
+      <a href="/workspace?view={{ key }}" {% if key == view %}aria-current="page"{% endif %}>{{ name }}</a>
+    {% endfor %}
+  </aside>
+  <section class="card detail-card">
+    {% if view == 'overview' %}
+    <h2>Repository health</h2>
+    {% for project, scan in latest %}
+      <div class="workspace-row"><a href="/projects/{{ project.id }}">{{ project.name }}</a>
+      {% if scan %}<p>{{ scan.summary_json.get('test_verified',0) }} verified fixes · {{ scan.summary_json.get('total',0) }} findings · {{ scan.started_at.strftime('%d %b %Y') }}</p>{% else %}<p>No scans yet</p>{% endif %}</div>
+    {% else %}<p>No repositories assigned.</p>{% endfor %}
+    {% elif view == 'team' %}
+      <h2>Team members</h2>
+      {% for user in team %}<div class="workspace-row">{{ user.name }} · {{ user.email }} <span class="status-chip detected">{{ user.role }}</span></div>{% endfor %}
+    {% elif view == 'activity' %}
+      <h2>Notifications</h2>
+      {% for event in events %}<div class="workspace-row"><a href="/projects/{{ event.project_id }}">{{ names[event.project_id] }}</a> · {{ event.actor }} · {{ event.event }}<p class="muted">{{ event.created.strftime('%Y-%m-%d %H:%M') }} UTC</p></div>{% else %}<p>No activity yet.</p>{% endfor %}
+    {% elif view == 'scans' %}
+      <h2>Scan history</h2>
+      {% for scan in scans %}<div class="workspace-row"><b>{{ names[scan.project_id] }}</b>{% include 'run.html' %}</div>{% else %}<p>No scans yet.</p>{% endfor %}
+    {% else %}
+      <h2>{{ 'Pull requests' if view == 'pulls' else 'Pending approvals' }}</h2>
+      {% for bug, job, project in reviews %}<div class="workspace-row"><a href="/bugs/{{ bug.id }}">{{ project }} / {{ bug.file }}</a> · {{ bug.severity }} severity
+      {% if job.url %}<a href="{{ job.url }}">PR #{{ job.url.split('/')[-1] }} ↗</a>{% else %}<a href="/bugs/{{ bug.id }}#review">Review fix →</a>{% endif %}</div>{% else %}<p>No items in this view.</p>{% endfor %}
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

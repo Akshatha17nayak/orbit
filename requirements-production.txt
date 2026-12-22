@@ -1,0 +1,4 @@
+-r requirements.txt
+alembic>=1.14,<2
+psycopg[binary]>=3.2,<4
+PyJWT[crypto]>=2.10,<3

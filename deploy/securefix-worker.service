@@ -1,0 +1,19 @@
+[Unit]
+Description=SecureFix isolated test coordinator
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+User=securefix
+SupplementaryGroups=docker
+WorkingDirectory=/opt/securefix
+EnvironmentFile=/etc/securefix-worker.env
+ExecStart=/opt/securefix/.venv/bin/python -u -m server.worker
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+UMask=0077
+MemoryMax=2G
+
+[Install]
+WantedBy=multi-user.target

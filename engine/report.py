@@ -59,6 +59,8 @@ def _bug_section(bug: dict[str, Any]) -> list[str]:
         f"## {category} in {file_path}:{line}",
         "",
         f"**Status:** {status_label}",
+        f"**Method:** {bug.get('method', 'detection')}",
+        f"**Test:** {_value(bug.get('test_id'))}",
     ]
 
     if status == "detected":
@@ -118,6 +120,11 @@ def render_fix_md(report: dict) -> str:
         *_summary_table(bugs),
     ]
 
+    metrics = report.get("summary") or {}
+    if "mode" in metrics:
+        lines.extend(["", f"Mode: {metrics['mode']} | AI calls: {metrics.get('calls', 0)} | "
+                       f"Rule-verified fixes: {metrics.get('verified_by_rule', 0)} | "
+                       f"AI-assisted verified fixes: {metrics.get('verified_by_ai', 0)}"])
     for bug in bugs:
         lines.extend(["", *_bug_section(bug)])
 

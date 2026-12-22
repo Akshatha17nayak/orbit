@@ -7,6 +7,9 @@ from server.models import Company, Project, User, hash_password
 
 def seed_database() -> str:
     """Reset the demo database and return the newly generated project token."""
+    from server.config import PRODUCTION
+    if PRODUCTION:
+        raise RuntimeError("Demo reset is disabled in production")
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
 

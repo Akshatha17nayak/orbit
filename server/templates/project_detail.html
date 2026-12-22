@@ -3,8 +3,35 @@
 {% block content %}
 <p class="breadcrumb"><a href="/projects">Projects</a> / {{ project.name }}</p>
 <header class="page-heading"><div><p class="eyebrow">Project</p><h1>{{ project.name }}</h1></div><span class="muted">{{ bugs|length }} bug{{ '' if bugs|length == 1 else 's' }}</span></header>
-<section class="card">
+{% if current_user.role in ['lead','senior'] %}
+<section class="card integration">
+  <header>
+    <div><p class="eyebrow">GitHub · Pull requests</p>
+      <h2>{{ target or 'Connect a repository' }}</h2>
+      <span class="muted">{{ 'GitHub credentials configured' if has_token else 'GitHub credentials missing' }} · Simple, high-confidence edits may open PRs · Sensitive files stay manual</span>
+    </div>
+    {% if production and target and has_token %}<form method="post" action="/projects/{{ project.id }}/scan"><button>Run scan</button></form>{% endif %}
+    {% if target and has_token %}<form method="post" action="/projects/{{ project.id }}/github/check"><button>Check connection</button></form>{% endif %}
+  </header>
+  <details {{ 'open' if not target or not has_token else '' }}>
+    <summary>GitHub setup and testing</summary>
+    {% if production %}
+    <p>Ask the administrator to link a repository and GitHub App installation for project {{ project.id }}. The isolated worker scans the branch tip. Check connection confirms read access only.</p>
+    {% else %}<ol>
+      <li>Create a <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">fine-grained token</a> for one repository. Give Contents and Pull requests read and write access.</li>
+      <li>Set <code>SECUREFIX_GITHUB_{{ project.id }}=owner/repository:main</code> and <code>SECUREFIX_GITHUB_TOKEN</code> on the API server. Restart it and check the connection.</li>
+      <li>Scan a clean checkout at the branch tip. Refresh this page and follow the PR link to review the change. Connection checks only confirm read access.</li>
+    </ol>{% endif %}
+  </details>
+</section>
+{% if selected_scan %}
+  <section class="card integration"><a href="/projects/{{ project.id }}">← All scans</a>
+  <h2>Selected run</h2>{% set scan = selected_scan %}{% include 'run.html' %}</section>
+{% else %}{% include "operations.html" %}{% endif %}
+{% endif %}
+<section class="card" id="findings">
   <form method="get" action="/projects/{{ project.id }}" class="filter-row">
+    {% if selected_scan %}<input type="hidden" name="scan_id" value="{{ selected_scan.id }}">{% endif %}
     <label for="status">Filter by status</label>
     <select id="status" name="status">
       <option value="">All statuses</option>
@@ -15,19 +42,28 @@
   </form>
   <div class="table-wrap">
     <table>
-      <thead><tr><th>Severity</th><th>Category</th><th>File / line</th><th>Status</th><th>Assignee</th><th>Decision</th></tr></thead>
+      <thead><tr><th>Severity</th><th>Complexity</th><th>Category</th><th>File / line</th><th>Status</th><th>Assignee</th><th>Decision</th><th>Pull request</th></tr></thead>
       <tbody>
         {% for bug in bugs %}
           <tr>
             <td><span class="severity {{ bug.severity }}">{{ bug.severity }}</span></td>
-            <td><a href="/bugs/{{ bug.id }}">{{ bug.category }}</a></td>
+            <td>{{ bug.complexity }}</td>
+            <td><a href="/bugs/{{ bug.id }}">{{ bug.category }}</a>{% if bug.scan.isolation == "ci" %}<br><small>{{ bug.test_id }}</small>{% endif %}</td>
             <td><code>{{ bug.file }}{% if bug.line is not none %}:{{ bug.line }}{% endif %}</code></td>
             <td><span class="status-chip {{ bug.status }}">{{ bug.status|replace('_', ' ') }}</span></td>
             <td>{{ bug.assignee.name if bug.assignee else 'Unassigned' }}</td>
             <td><span class="decision {{ bug.decision }}">{{ bug.decision }}</span></td>
+            {% set job = jobs.get(bug.id) %}
+            <td>{% if job and job.url %}<a href="{{ job.url }}">PR #{{ job.url.split('/')[-1] }} ↗</a>
+              {% elif route(bug) == 'manual' %}Manual
+              {% elif not job %}—
+              {% elif bug.decision == 'rejected' %}Blocked
+              {% elif route(bug) == 'approval' and bug.decision != 'approved' %}Needs approval
+              {% elif job.error %}<a href="/bugs/{{ bug.id }}">Check error</a>
+              {% else %}Requested{% endif %}</td>
           </tr>
         {% else %}
-          <tr><td class="empty-cell" colspan="6">No bugs match this view.</td></tr>
+          <tr><td class="empty-cell" colspan="8">No bugs match this view.</td></tr>
         {% endfor %}
       </tbody>
     </table>

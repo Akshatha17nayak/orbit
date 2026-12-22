@@ -6,6 +6,7 @@ from uuid import uuid4
 class Bug:
     id: str = field(default_factory=lambda: str(uuid4()))
     category: str = "TestFailure"
+    complexity: str = "unknown"
     severity: str = "medium"
     file: str = ""
     line: int = 0
@@ -22,7 +23,8 @@ class Bug:
     diff: str = ""
     verify_reason: str = ""
     attempts: int = 0
-    llm_confidence: float = 0.0
+    method: str = "detection"
+    llm_confidence: float | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)

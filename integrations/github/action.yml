@@ -1,0 +1,25 @@
+name: SecureFix CI monitor
+description: Read existing JUnit results, report to SecureFix and enforce a test gate.
+inputs:
+  test-report:
+    description: Path to an existing JUnit XML file relative to the workspace
+    required: true
+  server:
+    description: SecureFix HTTPS origin
+    required: false
+  token:
+    description: Project upload token, omitted for local summaries
+    required: false
+  gate:
+    description: Use fail to block on failures or observe to only report
+    default: fail
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        SF_REPORT: ${{ inputs.test-report }}
+        SF_SERVER: ${{ inputs.server }}
+        SF_TOKEN: ${{ inputs.token }}
+        SF_GATE: ${{ inputs.gate }}
+      run: python3 -I "$GITHUB_ACTION_PATH/monitor.py"

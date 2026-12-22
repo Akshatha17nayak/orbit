@@ -1,0 +1,34 @@
+{% set pending = [] %}
+{% set published = [] %}
+{% for b in bugs %}
+  {% set job = jobs.get(b.id) %}
+  {% if job and job.url %}{% set _ = published.append(job) %}
+  {% elif job and b.decision == 'none' and route(b) == 'approval' %}{% set _ = pending.append(b) %}{% endif %}
+{% endfor %}
+<section class="card integration">
+  <header><h2>Review queue</h2><a href="#findings">All findings ↓</a></header>
+  <div class="count-grid">
+    <div class="count-item"><span class="muted">Verified fixes</span><strong>{{ bugs|selectattr('status','equalto','test_verified')|list|length }}</strong></div>
+    <div class="count-item"><span class="muted">Awaiting approval</span><strong>{{ pending|length }}</strong></div>
+    <div class="count-item"><span class="muted">PR links</span><strong>{{ published|length }}</strong></div>
+    <div class="count-item"><span class="muted">Fix attempts</span><strong>{{ bugs|sum(attribute='attempts') }}</strong></div>
+  </div>
+  {% for b in pending %}<p><a href="/bugs/{{ b.id }}">Review {{ b.file }} →</a></p>{% endfor %}
+  {% if tasks %}
+  <h2>Worker activity</h2>
+  {% for task in tasks %}
+    <p><b>#{{ task.id }} · {{ task.kind|capitalize }}</b> · {{ task.state }} · {{ task.stage }}</p>
+  {% endfor %}
+  {% if tasks|selectattr('state','in',['running','queued'])|list %}
+  <p class="muted" role="status">Checking for updates every 8 seconds.</p>
+  <script>setTimeout(() => { if (!document.hidden && !document.querySelector('select:focus')) location.reload(); }, 8000)</script>
+  {% endif %}
+  {% endif %}
+  <h2>Recent scans</h2>
+  {% for scan in history %}<div class="workspace-row">{% include 'run.html' %}</div>
+  {% else %}<p>No scans recorded.</p>{% endfor %}
+  <details><summary>Audit history</summary>
+    {% for item in events %}<p>{{ item.created.strftime('%Y-%m-%d %H:%M') }} UTC · {{ item.actor }} · {{ item.event }}</p>
+    {% else %}<p>No actions recorded.</p>{% endfor %}
+  </details>
+</section>

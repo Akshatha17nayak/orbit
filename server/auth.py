@@ -15,7 +15,13 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User | None
     user_id = request.session.get("user_id")
     if not isinstance(user_id, int):
         return None
-    return db.get(User, user_id)
+    user = db.get(User, user_id)
+    from server.config import PRODUCTION
+    if PRODUCTION:
+        import os, json
+        if not user or json.loads(os.environ["SECUREFIX_IDENTITIES"]).get(request.session.get("github_id")) != user.email:
+            return None
+    return user
 
 
 def require_user(user: User | None = Depends(current_user)) -> User:

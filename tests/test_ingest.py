@@ -135,3 +135,68 @@ def test_ingest_schema_is_available_in_swagger_openapi() -> None:
     schema = operation["requestBody"]["content"]["application/json"]["schema"]
     assert "schema_version" in schema["properties"]
     assert "bugs" in schema["properties"]
+
+
+@pytest.mark.parametrize("severity,count", [("low", 1), ("medium", 0), ("high", 0)])
+def test_publish_on_ingest(ingest_client, monkeypatch, severity, count):
+    from server import pulls
+    client, session = ingest_client
+    monkeypatch.setenv("SECUREFIX_GITHUB_1", "team/shop:main")
+    calls = []
+    monkeypatch.setattr(pulls, "publish", lambda job, bug: calls.append(job.target) or "https://github.com/team/shop/pull/1")
+    payload = sample_payload()
+    payload["revision"] = "a" * 40
+    payload["bugs"][0].update(status="test_verified", severity=severity, llm_confidence=0.95, diff="+example")
+    response = client.post("/api/ingest", headers={"Authorization": f"Bearer {PROJECT_TOKEN}"}, json=payload)
+    assert response.status_code == 200
+    assert calls == ["team/shop:main"] * count
+
+
+def test_external_verified_claim_cannot_queue_production_pr(ingest_client, monkeypatch):
+    from server import main
+    from server.models import PullRequest, Task
+    client, db = ingest_client
+    monkeypatch.setattr(main, "PRODUCTION", True)
+    monkeypatch.setenv("SECUREFIX_GITHUB_1", "team/demo:main")
+    payload = sample_payload()
+    payload.update(revision="a"*40, isolation="docker")
+    payload["bugs"][0].update(status="test_verified", severity="low", complexity="easy",
+                              llm_confidence=.99, diff="+return 42")
+    assert client.post("/api/ingest", json=payload,
+                       headers={"Authorization": f"Bearer {PROJECT_TOKEN}"}).status_code == 200
+    assert db.scalar(select(PullRequest)) is None
+    assert db.scalar(select(Task)) is None
+
+
+def test_trusted_scan_schedules_durable_job(ingest_client, monkeypatch):
+    from server import main, queueing
+    from server.models import PullRequest, Task
+    client, db = ingest_client
+    monkeypatch.setattr(main, "PRODUCTION", True)
+    monkeypatch.setattr(queueing, "PRODUCTION", True)
+    monkeypatch.setenv("SECUREFIX_GITHUB_1", "team/demo:main")
+    payload = sample_payload()
+    payload.update(revision="a"*40, isolation="docker")
+    payload["bugs"][0].update(status="test_verified", severity="low", complexity="easy",
+                              llm_confidence=.99, diff="+return 42")
+    report = main.IngestReport.model_validate_json(json.dumps(payload))
+    main.store_report(db, db.get(Project, 1), report, worker=True)
+    assert db.scalar(select(PullRequest)).verified_digest
+    assert db.scalar(select(Task)).kind == "publish"
+
+
+def test_push_trigger_authenticates_and_filters(ingest_client, monkeypatch):
+    from server import hooks
+    import hmac
+    client, db = ingest_client
+    monkeypatch.setattr(hooks, "PRODUCTION", True)
+    monkeypatch.setenv("GITHUB_WEBHOOK_SECRET_1", "fixture")
+    monkeypatch.setenv("SECUREFIX_GITHUB_1", "team/demo:main")
+    path = "/hooks/github/1"
+    assert client.post(path, content=b"{}").status_code == 403
+    for branch, expected in (("dev", False), ("main", True), ("main", False)):
+        data = json.dumps(dict(repository=dict(full_name="team/demo"), ref="refs/heads/" + branch)).encode()
+        sig = hmac.new(b"fixture", data, hashlib.sha256).hexdigest()
+        response = client.post(path, content=data, headers={"x-github-event": "push",
+                               "x-hub-signature-256": "sha256=" + sig})
+        assert response.json() == {"queued": expected}

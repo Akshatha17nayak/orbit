@@ -1,0 +1,16 @@
+{% set metrics = scan.summary_json %}
+<header>
+  <a href="/projects/{{ scan.project_id }}?scan_id={{ scan.id }}#findings">{{ metrics.get('source','client') }} · {{ scan.started_at.strftime('%d %b %Y %H:%M') }} UTC</a>
+  {% if metrics.get('source') == 'CI' %}
+    <span class="status-chip {{ 'fix_failed' if metrics.failed else 'test_verified' }}">{{ 'Failed' if metrics.failed else 'Passed' }}</span>
+  {% endif %}
+</header>
+{% if metrics.get('source') == 'CI' %}
+  <p>{{ metrics.get('repository') }} · {{ metrics.get('branch') }} · {{ metrics.get('job') }} · Run #{{ metrics.get('run') }} · Attempt {{ metrics.get('attempt') }}</p>
+  <p>{{ metrics.tests }} tests · {{ metrics.passed }} passed · {{ metrics.failed }} failed · {{ metrics.skipped }} skipped</p>
+{% endif %}
+<p class="muted">{{ metrics.get('mode', scan.isolation) }} · {{ metrics.get('total', 0) }} findings · {{ metrics.get('verified_by_rule',0) }} rule fixes{% if metrics.get('browser_verified') %} · {{ metrics.browser_verified }} browser verified{% endif %} · {{ metrics.get('calls', 0) }} AI calls
+{% if metrics.get('source') == 'worker' %}
+ · {{ metrics.get('prompt_tokens', 0) + metrics.get('completion_tokens', 0) }} reported tokens
+ {% if 'estimated_usd' in metrics %} · ~USD {{ metrics.estimated_usd }}{% endif %}
+{% endif %}</p>

@@ -39,7 +39,7 @@ def _test_file_from_id(test_id: str) -> str:
 def _imported_project_files(test_file_rel: str, project_dir: str) -> list[str]:
     proj = Path(project_dir)
     test_path = proj / test_file_rel
-    if not test_path.exists():
+    if not test_path.resolve().is_relative_to(proj.resolve()) or not test_path.is_file():
         return []
     try:
         tree = ast.parse(test_path.read_text(encoding="utf-8"))
@@ -106,6 +106,16 @@ def parse_junit(xml_path: str, project_dir: str) -> list[Bug]:
         for imp in _imported_project_files(_test_file_from_id(test_id), project_dir):
             if imp not in related:
                 related.append(imp)
+
+        sources = tc.findall("./properties/property[@name='securefix_source']")
+        if sources:
+            # The marker is a hint only. Apply a separate allowlist before reading any source.
+            from engine.policy import frontend_source
+            candidate = sources[0].get("value", "")
+            category = "BrowserFailure"
+            bug_file = candidate if len(sources) == 1 and frontend_source(candidate) else ""
+            related = [bug_file] if bug_file else []
+            bug_line, bug_func = 0, ""
 
         bugs.append(
             Bug(

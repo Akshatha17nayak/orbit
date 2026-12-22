@@ -139,3 +139,33 @@ def test_bug_detail_shows_evidence_and_blocks_unassigned_junior(dashboard_client
 def test_missing_project_returns_404(dashboard_client: TestClient) -> None:
     login(dashboard_client, "lead@dash.test")
     assert dashboard_client.get("/projects/9999").status_code == 404
+
+
+def test_github_connection_is_scoped_and_hides_token(dashboard_client, monkeypatch):
+    from unittest.mock import Mock
+    from server import pulls
+    monkeypatch.setenv("SECUREFIX_GITHUB_1", "team/shop:main")
+    monkeypatch.setenv("SECUREFIX_GITHUB_TOKEN", "hidden-value")
+    get = Mock(return_value=Mock(status_code=200))
+    monkeypatch.setattr(pulls.requests, "get", get)
+    login(dashboard_client, "lead@dash.test")
+    path = "/projects/1/github/check"
+    response = dashboard_client.post(path, follow_redirects=True)
+    assert "PR read access verified" in response.text
+    assert "team/shop:main" in response.text
+    assert "hidden-value" not in response.text
+    assert dashboard_client.post("/projects/2/github/check").status_code == 404
+    login(dashboard_client, "junior@dash.test")
+    assert dashboard_client.post(path).status_code == 403
+    assert get.call_count == 3
+
+
+def test_workspace_scoped_to_reviewer_company(dashboard_client):
+    login(dashboard_client, "lead@dash.test")
+    for view in ("overview", "pulls", "approvals", "team", "activity", "scans"):
+        response = dashboard_client.get(f"/workspace?view={view}")
+        assert response.status_code == 200
+        assert "Private Shop" not in response.text
+    dashboard_client.get("/logout")
+    login(dashboard_client, "junior@dash.test")
+    assert dashboard_client.get("/workspace").status_code == 403

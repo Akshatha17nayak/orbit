@@ -4,6 +4,33 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}SecureFix{% endblock %}</title>
+  <script>
+    const systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
+    function readMode() {
+      try { return localStorage.getItem('securefix.theme'); } catch { return null; }
+    }
+    function setMode(mode) {
+      if (mode !== 'dark' && mode !== 'light') mode = systemTheme.matches ? 'dark' : 'light';
+      document.documentElement.dataset.theme = mode;
+      document.querySelectorAll('[data-mode]').forEach(button => {
+        button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
+      });
+    }
+    setMode(readMode());
+    document.addEventListener('DOMContentLoaded', () => {
+      setMode(readMode());
+      document.querySelectorAll('[data-mode]').forEach(button => {
+        button.addEventListener('click', () => {
+          setMode(button.dataset.mode);
+          try { localStorage.setItem('securefix.theme', button.dataset.mode); } catch {}
+        });
+      });
+    });
+    window.addEventListener('storage', event => {
+      if (event.key === 'securefix.theme') setMode(event.newValue);
+    });
+    systemTheme.addEventListener('change', () => setMode(readMode()));
+  </script>
   <style>
     :root { color-scheme: light; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #172033; background: #f4f6fa; }
     * { box-sizing: border-box; } body { margin: 0; }
@@ -22,12 +49,16 @@
     .action-card { margin-top: 1rem; } .action-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; } .action-grid form { min-width: 0; } .action-grid label { margin-top: .5rem; } .action-grid button { margin-top: .65rem; } .action-grid textarea { width: 100%; resize: vertical; } .button-row { display: flex; gap: .65rem; } .reject-button { background: #a3342a; } .download-link { display: inline-block; margin-top: .2rem; padding: .7rem 1rem; border-radius: 8px; background: #345ee8; color: white; text-decoration: none; font-weight: 700; }
     .detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; } .detail-card h2 { font-size: 1.1rem; } .detail-card.wide { grid-column: 1 / -1; } .reviewer-note { border-color: #b9c8fa; background: #f5f7ff; } .prose { line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; } .evidence, .diff { overflow-x: auto; margin: .5rem 0 0; padding: 1rem; border-radius: 9px; background: #101827; color: #e7edf7; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; } .diff .added { display: inline-block; width: 100%; color: #91e4a5; background: #143522; } .diff .removed { display: inline-block; width: 100%; color: #ffaaa2; background: #492522; } .metadata { margin: 0; } .metadata div { display: flex; justify-content: space-between; gap: 1rem; padding: .55rem 0; border-bottom: 1px solid #edf0f5; } .metadata dt { color: #647086; } .metadata dd { margin: 0; text-align: right; font-weight: 650; } .empty-state { text-align: center; padding: 3rem 1rem; }
     @media (max-width: 640px) { nav { align-items: flex-start; } .nav-user { align-items: flex-end; flex-direction: column; gap: .25rem; } main { width: min(100% - 1rem, 1100px); margin: 1rem auto; } .card { padding: 1rem; } .page-heading { align-items: flex-start; flex-direction: column; } .filter-row { align-items: stretch; flex-wrap: wrap; } .filter-row select { flex: 1; min-width: 150px; } .detail-grid { grid-template-columns: 1fr; } .detail-card.wide { grid-column: auto; } .action-grid { grid-template-columns: 1fr; } .status-flow { justify-content: flex-start; } }
+    {% include 'theme.css' %}
   </style>
 </head>
 <body>
   <nav>
-    <a href="/projects">SecureFix</a>
-    {% if current_user %}<div class="nav-user"><span>{{ current_user.name }} · {{ current_user.role }}</span><a href="/logout">Log out</a></div>{% endif %}
+    <a href="/projects"><svg width="28" height="30" viewBox="0 0 28 30" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><path d="M14 2L26 6V14Q25 23 14 28Q3 23 2 14V6Z"/><path d="M8 14l4 4 8-9"/></svg>SecureFix</a>
+    <div class="nav-user"><div class="modes" role="group" aria-label="Display theme">
+        <button type="button" data-mode="light" aria-label="Light mode" title="Light mode"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 1v4m0 14v4M1 12h4m14 0h4M4 4l3 3m10 10 3 3M4 20l3-3M17 7l3-3"/></svg><span>Light</span></button>
+        <button type="button" data-mode="dark" aria-label="Dark mode" title="Dark mode"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></svg><span>Dark</span></button>
+      </div>{% if current_user %}{% if current_user.role in ['lead','senior'] %}<a href="/workspace">Workspace</a>{% endif %}<span>{{ current_user.name }} · {{ current_user.role }}</span><a href="/logout">Log out</a>{% endif %}</div>
   </nav>
   <main>
     {% for item in flash_messages|default([]) %}<div class="flash {{ item.category }}" role="status">{{ item.message }}</div>{% endfor %}

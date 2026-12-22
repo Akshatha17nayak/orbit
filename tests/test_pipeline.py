@@ -13,8 +13,8 @@ def _fake_junit(tmp_path: Path) -> str:
         '<?xml version="1.0" encoding="utf-8"?>'
         '<testsuite tests="2" failures="2">'
         '<testcase classname="tests.test_pricing" name="test_avg">'
-        '<failure message="ZeroDivisionError">'
-        "shop/pricing.py:2: in avg\nE   ZeroDivisionError"
+        '<failure message="ValueError">'
+        "shop/pricing.py:2: in avg\nE   ValueError"
         "</failure></testcase>"
         '<testcase classname="tests.test_ship" name="test_ship">'
         '<failure message="FileNotFoundError">'
@@ -29,7 +29,7 @@ def _fake_junit(tmp_path: Path) -> str:
 def _proposal(bug, directory: str, extra_hint: str = ""):
     return SimpleNamespace(
         root_cause="rc",
-        severity="high",
+        severity="medium",
         confidence=0.8,
         edits=[{"file": bug.file, "old": "a", "new": "b"}],
         design_note=extra_hint or f"dn:{Path(directory).name}",
@@ -94,7 +94,7 @@ def test_pipeline_retry_once_and_summary(monkeypatch, tmp_path: Path):
     assert sentinel.read_text(encoding="utf-8") == "original"
 
 
-def test_pipeline_no_verify_keeps_fix_generated(monkeypatch, tmp_path: Path):
+def test_pipeline_no_verify_only_detects(monkeypatch, tmp_path: Path):
     project = tmp_path / "proj"
     project.mkdir()
     junit = _fake_junit(tmp_path)
@@ -122,7 +122,8 @@ def test_pipeline_no_verify_keeps_fix_generated(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(pipeline_mod, "verify_fix", unexpected_verification)
 
     report = pipeline_mod.scan_project(str(project), use_llm=True, verify=False)
-    assert report["summary"]["fix_generated"] == 2
+    assert report["summary"]["fix_generated"] == 0
+    assert report["summary"]["reproduced"] == 2
     assert report["summary"]["test_verified"] == 0
 
 
@@ -209,7 +210,7 @@ def test_pipeline_remaps_test_frame_to_first_edit(monkeypatch, tmp_path: Path):
         "propose_fix",
         lambda bug, directory, extra_hint="": SimpleNamespace(
             root_cause=f"empty input in {bug.file}",
-            severity="high",
+            severity="medium",
             confidence=0.8,
             edits=[
                 {
@@ -233,6 +234,6 @@ def test_pipeline_remaps_test_frame_to_first_edit(monkeypatch, tmp_path: Path):
 
     monkeypatch.setattr(pipeline_mod, "verify_fix", fake_verify)
 
-    report = pipeline_mod.scan_project(str(project))
+    report = pipeline_mod.scan_project(str(project), use_llm=True)
     assert seen == {"file": "shop/pricing.py", "line": 2}
     assert report["bugs"][0]["status"] == "test_verified"

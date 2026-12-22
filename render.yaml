@@ -1,0 +1,34 @@
+services:
+  - type: web
+    name: securefix-web
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements-production.txt
+    preDeployCommand: python -m alembic upgrade head
+    startCommand: python -m uvicorn server.main:app --host 0.0.0.0 --port $PORT --no-access-log
+    healthCheckPath: /health
+    envVars:
+      - key: SECUREFIX_ENV
+        value: production
+      - key: PYTHON_VERSION
+        value: 3.13.12
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: SECUREFIX_ORIGIN
+        sync: false
+      - key: GITHUB_CLIENT_ID
+        sync: false
+      - key: GITHUB_CLIENT_SECRET
+        sync: false
+      - key: SECUREFIX_IDENTITIES
+        sync: false
+      - key: GITHUB_APP_ID
+        sync: false
+      - key: GITHUB_APP_PRIVATE_KEY
+        sync: false
+      - key: GITHUB_INSTALLATION_1
+        sync: false
+      - key: SECUREFIX_GITHUB_1
+        sync: false

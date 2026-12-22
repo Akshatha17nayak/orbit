@@ -3,19 +3,46 @@
 {% block content %}
 <p class="breadcrumb"><a href="/projects">Projects</a> / <a href="/projects/{{ bug.scan.project.id }}">{{ bug.scan.project.name }}</a> / Bug</p>
 <header class="page-heading bug-heading"><div><p class="eyebrow">Bug evidence</p><h1>{{ bug.category }}</h1><p class="muted"><code>{{ bug.file }}{% if bug.line is not none %}:{{ bug.line }}{% endif %}</code> · {{ bug.function or 'Function not specified' }}</p></div><span class="severity {{ bug.severity }}">{{ bug.severity }}</span></header>
-{% if bug.scan.isolation != 'docker' %}<aside class="warning" role="status"><strong>Reduced isolation</strong><span>This scan used {{ bug.scan.isolation }} isolation instead of Docker.</span></aside>{% endif %}
+{% if production and bug.scan.summary_json.get('source') != 'worker' %}<aside class="warning">Client-provided evidence. Run a worker scan to enable publishing.</aside>{% endif %}
+{% if bug.scan.isolation == 'ci' %}<aside class="warning">CI result · {{ bug.test_id }} · No patch was applied.</aside>{% elif bug.scan.isolation != 'docker' %}<aside class="warning" role="status"><strong>Reduced isolation</strong><span>This scan used {{ bug.scan.isolation }} isolation instead of Docker.</span></aside>{% endif %}
+<p class="muted">Method · {{ bug.scan.summary_json.get("methods", {}).get(bug.id, "unknown") }} &nbsp; / &nbsp; Complexity · {{ bug.complexity }} &nbsp; / &nbsp; Review policy · {{ route(bug) }} &nbsp; / &nbsp; Scan · {{ bug.scan.started_at.strftime('%d %b %Y %H:%M') }} UTC</p>
+{% if bug.category == 'BrowserFailure' %}
+<section class="card integration"><h2>Browser verification</h2>
+<p><code>{{ bug.test_id }}</code></p>
+<p>{{ bug.verify_reason }}</p>
+<span class="muted">Reviewer approval required. Only a trusted production worker can publish this change.</span></section>
+{% endif %}
 <section class="status-flow card" aria-label="Bug status">
   {% for stage in statuses %}<div class="stage {% if stage == bug.status %}current{% endif %} {% if loop.index0 < statuses.index(bug.status) %}complete{% endif %}"><span class="stage-dot"></span><span>{{ stage|replace('_', ' ') }}</span></div>{% endfor %}
 </section>
-<div class="detail-grid">
+{% if pull or route(bug) == 'manual' %}
+<section class="card action-card">
+  <h2>GitHub pull request</h2>
+  {% if pull and pull.url %}<a class="download-link" href="{{ pull.url }}">Review on GitHub</a>
+  {% elif route(bug) == 'manual' %}Requires a human fix.
+  {% elif bug.decision == 'rejected' %}Rejected. Publication blocked.
+  {% elif not eligible %}Waiting for lead or senior approval.
+  {% else %}
+    <p>{{ pull.error or 'Publication requested. Refresh to check progress.' }}</p>
+    {% if current_user.role in ['lead', 'senior'] %}
+      <form method="post" action="/bugs/{{ bug.id }}/pull"><button>Retry publication</button></form>
+    {% endif %}
+  {% endif %}
+</section>
+{% endif %}
+<div class="detail-grid" id="review">
   <section class="card detail-card"><p class="eyebrow">Root cause</p><h2>What caused it</h2><div class="prose">{{ bug.root_cause or 'No root cause provided.' }}</div></section>
   <section class="card detail-card reviewer-note"><p class="eyebrow">Human review</p><h2>Design note</h2><div class="prose">{{ bug.design_note or 'No design note provided.' }}</div></section>
   <section class="card detail-card"><p class="eyebrow">Evidence before</p><h2>Before the proposed fix</h2><pre class="evidence">{{ bug.evidence_before or 'No before evidence provided.' }}</pre></section>
   <section class="card detail-card"><p class="eyebrow">Evidence after</p><h2>After the proposed fix</h2><pre class="evidence">{{ bug.evidence_after or 'No after evidence provided.' }}</pre></section>
-  <section class="card detail-card wide"><p class="eyebrow">Proposed change</p><h2>Diff</h2><pre class="diff">{% for line in diff_lines %}<span class="{% if line.startswith('+') and not line.startswith('+++') %}added{% elif line.startswith('-') and not line.startswith('---') %}removed{% endif %}">{{ line }}
-</span>{% else %}<span class="muted">No diff provided.</span>{% endfor %}</pre></section>
+  <section class="card detail-card wide"><p class="eyebrow">Proposed change</p><h2>Diff</h2>
+  {% if diff_lines %}<details open><summary>Side by side</summary><div class="table-wrap"><table class="comparison"><thead><tr><th>Before</th><th>After</th></tr></thead><tbody>
+  {% for left, right in comparison %}<tr><td class="{{ 'minus' if left.startswith('-') else '' }}">{{ left }}</td><td class="{{ 'plus' if right.startswith('+') else '' }}">{{ right }}</td></tr>{% endfor %}
+  </tbody></table></div></details>{% endif %}
+  <details><summary>Unified diff</summary><pre class="diff">{% for line in diff_lines %}<span class="{% if line.startswith('+') and not line.startswith('+++') %}added{% elif line.startswith('-') and not line.startswith('---') %}removed{% endif %}">{{ line }}
+</span>{% else %}<span class="muted">No diff provided.</span>{% endfor %}</pre></details></section>
   <section class="card detail-card"><p class="eyebrow">Verification</p><h2>Verification reason</h2><div class="prose">{{ bug.verify_reason or 'No verification reason provided.' }}</div></section>
-  <section class="card detail-card"><p class="eyebrow">Run details</p><h2>Attempts and confidence</h2><dl class="metadata"><div><dt>Attempts</dt><dd>{{ bug.attempts }}</dd></div><div><dt>LLM confidence</dt><dd>{{ '%.0f%%'|format(bug.llm_confidence * 100) if bug.llm_confidence is not none else 'Not provided' }}</dd></div><div><dt>Assignee</dt><dd>{{ bug.assignee.name if bug.assignee else 'Unassigned' }}</dd></div></dl></section>
+  <section class="card detail-card"><p class="eyebrow">Run details</p><h2>Attempts and confidence</h2><dl class="metadata"><div><dt>Attempts</dt><dd>{{ bug.attempts }}</dd></div><div><dt>AI confidence</dt><dd>{{ '%.0f%%'|format(bug.llm_confidence * 100) if bug.llm_confidence is not none else 'Not provided' }}</dd></div><div><dt>Assignee</dt><dd>{{ bug.assignee.name if bug.assignee else 'Unassigned' }}</dd></div></dl></section>
   <section class="card detail-card wide decision-card"><p class="eyebrow">Reviewer decision</p><h2>{{ bug.decision }}</h2><p class="prose">{{ bug.decision_comment or 'No decision comment.' }}</p></section>
 </div>
 <section class="card action-card">

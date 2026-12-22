@@ -126,3 +126,31 @@ def test_fix_markdown_access_and_temporary_renderer(review_client) -> None:
     detail = client.get("/bugs/review-verified")
     assert "/bugs/review-verified/fix.md" in detail.text
     assert "Reviewer actions" not in detail.text
+
+
+def test_medium_pr_requires_approval(review_client, monkeypatch):
+    from server import pulls
+    from server.models import PullRequest
+    client, session, _ = review_client
+    login(client, "lead@review.test")
+    bug = session.get(Bug, "review-verified")
+    target = "team/shop:main"
+    monkeypatch.setenv(f"SECUREFIX_GITHUB_{bug.scan.project_id}", target)
+    session.add(PullRequest(bug_id=bug.id, revision="a"*40, target=target))
+    session.commit()
+    calls = []
+    def publish(job, bug):
+        calls.append(job.target)
+        if len(calls) == 1:
+            raise ValueError()
+        return "https://github.com/team/shop/pull/1"
+    monkeypatch.setattr(pulls, "publish", publish)
+    url = f"/bugs/{bug.id}"
+    assert client.post(url + "/pull").status_code == 409
+    assert client.post(url + "/decision", data={"decision": "approved"}).status_code == 303
+    assert "ValueError" in client.get(url).text
+    assert client.post(url + "/pull").status_code == 303
+    session.expire_all()
+    assert "Review on GitHub" in client.get(url).text
+    assert client.post(url + "/pull").status_code == 409
+    assert calls == [target, target]
