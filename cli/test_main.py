@@ -142,3 +142,22 @@ def test_no_upload_makes_no_network_call(monkeypatch, tmp_path):
     assert (project / "fix.md").read_text().startswith(
         "These fixes are test-verified, not guaranteed correct."
     )
+
+
+def test_require_docker_stops_before_scanning_when_unavailable(monkeypatch, tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.setattr(main, "docker_available", lambda: False)
+    monkeypatch.setattr(
+        main,
+        "scan_project",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("scan should not run without Docker")
+        ),
+    )
+
+    result = runner.invoke(main.app, ["scan", str(project), "--require-docker"])
+
+    assert result.exit_code == 1
+    assert "Docker is required" in result.output
+    assert "Traceback" not in result.output

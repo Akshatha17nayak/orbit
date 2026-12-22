@@ -4,7 +4,7 @@ import secrets
 from datetime import datetime, timezone
 from typing import Optional
 
-from sqlalchemy import CheckConstraint, DateTime, Float, ForeignKey, Integer, JSON, String
+from sqlalchemy import Boolean, CheckConstraint, DateTime, Float, ForeignKey, Integer, JSON, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from server.db import Base
@@ -125,6 +125,12 @@ class Bug(Base):
     verify_reason: Mapped[str] = mapped_column(String, nullable=False, default="")
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     llm_confidence: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    risk: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    recommended_action: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    policy_findings: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    suspect_commit: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    time_to_fix_s: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    from_cache: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
     assignee_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("users.id"), nullable=True
     )

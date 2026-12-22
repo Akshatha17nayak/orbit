@@ -21,12 +21,15 @@ def docker_available(image="securefix-sandbox") -> bool:
     """Return True if Docker daemon is reachable and securefix-sandbox image exists."""
     if shutil.which("docker") is None:
         return False
-    info = subprocess.run(
-        ["docker", "info"],
-        capture_output=True,
-        text=True,
-        timeout=15,
-    )
+    try:
+        info = subprocess.run(
+            ["docker", "info"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
     if info.returncode != 0:
         return False
     inspect = subprocess.run(
@@ -40,6 +43,14 @@ def docker_available(image="securefix-sandbox") -> bool:
 
 def run_tests(project_dir: str, timeout: int = 60, *, frontend=False) -> RunResult:
     """Run pytest on a COPY of project_dir inside Docker (preferred) or reduced mode."""
+    use_docker = docker_available()
+    if not use_docker and _docker_required():
+        raise DockerRequiredError(
+            "Docker is required, but Docker or the securefix-sandbox image is unavailable. "
+            "Start Docker Desktop and build the image with: "
+            "docker build -t securefix-sandbox -f engine/Dockerfile.sandbox engine"
+        )
+
     abs_dir = str(Path(project_dir).resolve())
     junit_file = Path(abs_dir) / ".junit.xml"
     if junit_file.exists():

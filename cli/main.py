@@ -7,6 +7,8 @@ from typing import Any
 import requests
 import typer
 
+from engine.sandbox import DockerRequiredError, docker_available
+
 app = typer.Typer(no_args_is_help=True)
 
 UPLOAD_ERRORS = {
@@ -184,6 +186,18 @@ def scan(
     no_verify: bool = typer.Option(False, "--no-verify", help="Detect only. No edits or AI calls."),
 ) -> None:
     resolved_project = project_dir.resolve()
+    require_docker = require_docker or os.environ.get("REQUIRE_DOCKER", "").strip().lower() in {
+        "1", "true", "yes", "on"
+    }
+    if require_docker and not docker_available():
+        typer.secho(
+            "Docker is required, but Docker or the securefix-sandbox image is unavailable. "
+            "Start Docker Desktop and build the image with: "
+            "docker build -t securefix-sandbox -f engine/Dockerfile.sandbox engine",
+            fg=typer.colors.RED,
+            err=True,
+        )
+        raise typer.Exit(code=1)
     typer.echo("Scanning project...", err=True)
     revision = clean_revision(resolved_project) if not no_upload and not metadata_only else None
     report = scan_project(

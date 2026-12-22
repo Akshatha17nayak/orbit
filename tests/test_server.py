@@ -53,10 +53,10 @@ def test_health_endpoint() -> None:
 
 def test_root_endpoint() -> None:
     with TestClient(app) as client:
-        response = client.get("/")
+        response = client.get("/", follow_redirects=False)
 
-    assert response.status_code == 200
-    assert response.json() == {"message": "Welcome to SecureFix API"}
+    assert response.status_code == 302
+    assert response.headers["location"] == "/login"
 
 
 def test_info_endpoint() -> None:

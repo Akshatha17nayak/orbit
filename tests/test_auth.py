@@ -83,6 +83,21 @@ def test_login_page_renders(auth_client: TestClient) -> None:
     assert "Log in to SecureFix" in response.text
 
 
+def test_root_redirects_to_login_when_signed_out(auth_client: TestClient) -> None:
+    response = auth_client.get("/", follow_redirects=False)
+    assert response.status_code == 302
+    assert response.headers["location"] == "/login"
+
+
+def test_root_redirects_to_projects_when_signed_in(auth_client: TestClient) -> None:
+    auth_client.post(
+        "/login", data={"email": "lead@test.com", "password": "demo123"}
+    )
+    response = auth_client.get("/", follow_redirects=False)
+    assert response.status_code == 302
+    assert response.headers["location"] == "/projects"
+
+
 def test_valid_login_sets_session_and_logout_clears_it(auth_client: TestClient) -> None:
     response = auth_client.post(
         "/login", data={"email": "lead@test.com", "password": "demo123"}

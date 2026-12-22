@@ -1,5 +1,6 @@
 from collections import Counter
 from datetime import datetime, timezone
+import difflib
 import json
 import os
 from engine import policy
@@ -16,6 +17,7 @@ from engine.models import Bug
 from engine.llm import usage
 from engine.rules import propose_rule
 from engine.parser import parse_junit
+from engine.policy import check_policy, recommended_action
 from engine.sandbox import run_tests
 from engine.verifier import verify_fix
 

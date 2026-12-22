@@ -154,11 +154,20 @@ def propose_fix(bug: Bug, project_dir: str, extra_hint: str = "") -> FixProposal
 
     first_reply = complete(system, user)
     try:
-        return _parse_and_validate(first_reply, allowed_files)
+        proposal = _parse_and_validate(first_reply, allowed_files)
+        proposal.from_cache = bool(getattr(first_reply, "from_cache", False))
+        return proposal
     except FixError as first_err:
         retry_user = f"{user}\n\nPrevious response failed validation: {first_err}. Return ONLY valid JSON."
         second_reply = complete(system, retry_user)
         try:
-            return _parse_and_validate(second_reply, allowed_files)
+            proposal = _parse_and_validate(second_reply, allowed_files)
+            proposal.from_cache = bool(getattr(second_reply, "from_cache", False))
+            return proposal
         except FixError as second_err:
-            raise FixError(f"retry failed: {second_err}") from second_err
+            failure = FixError(f"retry failed: {second_err}")
+            failure.from_cache = bool(
+                getattr(first_reply, "from_cache", False)
+                or getattr(second_reply, "from_cache", False)
+            )
+            raise failure from second_err

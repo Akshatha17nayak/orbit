@@ -68,5 +68,18 @@
       </tbody>
     </table>
   </div>
+  <div class="table-wrap"><table class="bug-table">
+    <thead><tr><th>Severity</th><th>Finding</th><th>File</th><th>Status</th><th>Assignee</th><th>Attempts</th></tr></thead>
+    <tbody>
+      {% for bug in bugs %}<tr>
+        <td><span class="severity-label"><i class="severity-dot {{ bug.severity }}"></i>{{ bug.severity }}</span></td>
+        <td><a href="/bugs/{{ bug.id }}">{{ 'Logic error (assertion)' if bug.category == 'TestFailure' else bug.category }}</a></td>
+        <td><code>{{ bug.file }}{% if bug.line is not none %}:{{ bug.line }}{% endif %}</code></td>
+        <td><span class="status-chip {{ bug.status }}">{{ 'Needs human' if bug.status == 'fix_failed' else bug.status|replace('_', ' ') }}</span></td>
+        <td>{% if bug.assignee %}<span class="assignee"><span class="initials" aria-label="{{ bug.assignee.name }}">{% for part in bug.assignee.name.split() %}{{ part[0]|upper }}{% endfor %}</span>{{ bug.assignee.name }}</span>{% else %}<span class="muted">Unassigned</span>{% endif %}</td>
+        <td>{{ bug.attempts }}</td>
+      </tr>{% else %}<tr><td class="empty-cell" colspan="6">No findings match this view.</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
 </section>
 {% endblock %}
