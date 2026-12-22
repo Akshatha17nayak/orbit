@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from importlib import import_module
 from pathlib import Path
@@ -22,14 +23,26 @@ from server.db import get_db
 from server.models import Bug, Project, Scan, User
 
 
-app = FastAPI(title="SecureFix API")
+_production = os.environ.get("ENV", "").lower() == "production"
+_session_secret = os.environ.get("SESSION_SECRET")
+if _production and not _session_secret:
+    raise RuntimeError("SESSION_SECRET is required when ENV=production")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    from server.seed import initialize_database
+
+    initialize_database()
+    yield
+
+
+app = FastAPI(title="SecureFix API", lifespan=lifespan)
 app.add_middleware(
     SessionMiddleware,
-    secret_key=os.environ.get(
-        "SESSION_SECRET", "securefix-development-session-secret-change-me"
-    ),
+    secret_key=_session_secret or "securefix-development-session-secret-change-me",
     same_site="lax",
-    https_only=False,
+    https_only=_production,
 )
 templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent / "templates"))
 MAX_REPORT_BYTES = 2 * 1024 * 1024
