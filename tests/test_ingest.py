@@ -72,6 +72,47 @@ def test_ingest_stores_scan_and_bugs(ingest_client) -> None:
     assert bug is not None
     assert bug.decision == "none"
     assert bug.assignee_id is None
+    assert bug.risk is None
+    assert bug.recommended_action is None
+    assert bug.policy_findings is None
+    assert bug.suspect_commit is None
+    assert bug.time_to_fix_s is None
+    assert bug.from_cache is None
+
+
+def test_ingest_stores_optional_policy_and_review_fields(ingest_client) -> None:
+    client, session = ingest_client
+    report = sample_payload()
+    report["scan_id"] = "09a4db7a-3df3-4bd2-9f6a-77289ad42fc0"
+    report["bugs"][0].update(
+        {
+            "risk": "high",
+            "recommended_action": "Wake a human: automation cannot be trusted here",
+            "policy_findings": ["Patch touches protected path: pytest.ini."],
+            "suspect_commit": {
+                "sha": "abc1234",
+                "subject": "Fix cart edge case",
+                "author": "Demo Author",
+                "age": "2 hours ago",
+            },
+            "time_to_fix_s": 2.75,
+            "from_cache": True,
+        }
+    )
+    response = client.post(
+        "/api/ingest",
+        headers={"Authorization": f"Bearer {PROJECT_TOKEN}"},
+        json=report,
+    )
+    assert response.status_code == 200
+    bug = session.scalar(select(Bug).where(Bug.id == report["bugs"][0]["id"]))
+    assert bug is not None
+    assert bug.risk == "high"
+    assert bug.recommended_action.startswith("Wake")
+    assert json.loads(bug.policy_findings) == report["bugs"][0]["policy_findings"]
+    assert json.loads(bug.suspect_commit) == report["bugs"][0]["suspect_commit"]
+    assert bug.time_to_fix_s == 2.75
+    assert bug.from_cache is True
 
 
 def test_ingest_requires_valid_bearer_token(ingest_client) -> None:

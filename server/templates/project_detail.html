@@ -2,35 +2,64 @@
 {% block title %}{{ project.name }} · SecureFix{% endblock %}
 {% block content %}
 <p class="breadcrumb"><a href="/projects">Projects</a> / {{ project.name }}</p>
-<header class="page-heading"><div><p class="eyebrow">Project</p><h1>{{ project.name }}</h1></div><span class="muted">{{ bugs|length }} bug{{ '' if bugs|length == 1 else 's' }}</span></header>
-<section class="card">
-  <form method="get" action="/projects/{{ project.id }}" class="filter-row">
-    <label for="status">Filter by status</label>
-    <select id="status" name="status">
-      <option value="">All statuses</option>
-      {% for item in statuses %}<option value="{{ item }}" {% if selected_status == item %}selected{% endif %}>{{ item|replace('_', ' ') }}</option>{% endfor %}
-    </select>
-    <button type="submit" class="small-button">Apply</button>
-    {% if selected_status %}<a class="clear-filter" href="/projects/{{ project.id }}">Clear</a>{% endif %}
-  </form>
-  <div class="table-wrap">
-    <table>
-      <thead><tr><th>Severity</th><th>Category</th><th>File / line</th><th>Status</th><th>Assignee</th><th>Decision</th></tr></thead>
-      <tbody>
-        {% for bug in bugs %}
-          <tr>
-            <td><span class="severity {{ bug.severity }}">{{ bug.severity }}</span></td>
-            <td><a href="/bugs/{{ bug.id }}">{{ bug.category }}</a></td>
-            <td><code>{{ bug.file }}{% if bug.line is not none %}:{{ bug.line }}{% endif %}</code></td>
-            <td><span class="status-chip {{ bug.status }}">{{ bug.status|replace('_', ' ') }}</span></td>
-            <td>{{ bug.assignee.name if bug.assignee else 'Unassigned' }}</td>
-            <td><span class="decision {{ bug.decision }}">{{ bug.decision }}</span></td>
-          </tr>
-        {% else %}
-          <tr><td class="empty-cell" colspan="6">No bugs match this view.</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
+<header class="page-heading"><div><p class="eyebrow">Project workspace</p><h1>{{ project.name }}</h1></div><span class="muted">{{ bugs|length }} finding{{ '' if bugs|length == 1 else 's' }} shown</span></header>
+
+{% set total = summary_bugs|length %}
+{% set verified = summary_bugs|selectattr('status', 'equalto', 'test_verified')|list|length %}
+{% set wake_count = namespace(value=0) %}
+{% for summary_bug in summary_bugs %}{% if summary_bug.recommended_action and summary_bug.recommended_action.startswith('Wake') %}{% set wake_count.value = wake_count.value + 1 %}{% endif %}{% endfor %}
+{% set static_count = summary_bugs|selectattr('status', 'equalto', 'detected')|list|length %}
+<section class="summary-cards" aria-label="Project summary">
+  <article class="summary-card"><span>Total findings</span><strong>{{ total }}</strong></article>
+  <article class="summary-card verified-card"><span>Test-verified</span><strong>{{ verified }}</strong></article>
+  <article class="summary-card human-card"><span>Needs a human</span><strong>{{ wake_count.value }}</strong></article>
+  <article class="summary-card static-card"><span>Static findings</span><strong>{{ static_count }}</strong></article>
+</section>
+
+<section class="project-insights" aria-label="Scan summary">
+  <article class="card insight-card">
+    <div class="section-heading"><div><p class="eyebrow">Finding status</p><h2>Scan breakdown</h2></div>{% if latest_scan %}<span class="isolation-badge {{ 'docker' if latest_scan.isolation == 'docker' else 'reduced' }}">{{ latest_scan.isolation }}</span>{% endif %}</div>
+    {% set detected = summary_bugs|selectattr('status', 'equalto', 'detected')|list|length %}
+    {% set reproduced = summary_bugs|selectattr('status', 'equalto', 'reproduced')|list|length %}
+    {% set generated = summary_bugs|selectattr('status', 'equalto', 'fix_generated')|list|length %}
+    {% set failed = summary_bugs|selectattr('status', 'equalto', 'fix_failed')|list|length %}
+    <div class="status-bar" role="img" aria-label="Finding counts by status">
+      {% if total %}<span class="bar-detected" style="width: {{ detected * 100 / total }}%"></span><span class="bar-reproduced" style="width: {{ reproduced * 100 / total }}%"></span><span class="bar-generated" style="width: {{ generated * 100 / total }}%"></span><span class="bar-verified" style="width: {{ verified * 100 / total }}%"></span><span class="bar-failed" style="width: {{ failed * 100 / total }}%"></span>{% else %}<span class="bar-empty"></span>{% endif %}
+    </div>
+    <div class="legend">
+      <span><i class="legend-dot detected-dot"></i>Detected {{ detected }}</span><span><i class="legend-dot reproduced-dot"></i>Reproduced {{ reproduced }}</span><span><i class="legend-dot generated-dot"></i>Fix generated {{ generated }}</span><span><i class="legend-dot verified-dot"></i>Test-verified {{ verified }}</span><span><i class="legend-dot failed-dot"></i>Needs human {{ failed }}</span>
+    </div>
+    <div class="scan-meta">{% if latest_scan %}<span>Latest scan · {{ latest_scan.duration_s|round(1) }}s</span><span>Tool {{ latest_scan.tool_version }}</span>{% else %}<span>No scan recorded</span>{% endif %}</div>
+  </article>
+  <article class="card insight-card severity-card">
+    <p class="eyebrow">By severity</p><h2>Severity</h2>
+    {% for level in ['high', 'medium', 'low'] %}
+      {% set count = summary_bugs|selectattr('severity', 'equalto', level)|list|length %}
+      <div class="severity-row"><span>{{ level }}</span><div class="severity-track"><i class="severity-fill {{ level }}" style="width: {{ count * 100 / total if total else 0 }}%"></i></div><strong>{{ count }}</strong></div>
+    {% endfor %}
+  </article>
+</section>
+
+<section class="card list-card">
+  <div class="section-heading list-heading"><div><p class="eyebrow">Review queue</p><h2>Findings</h2></div>
+    <form method="get" action="/projects/{{ project.id }}" class="filter-row">
+      <label for="status">Status</label>
+      <select id="status" name="status"><option value="">All statuses</option>{% for item in statuses %}<option value="{{ item }}" {% if selected_status == item %}selected{% endif %}>{{ item|replace('_', ' ') }}</option>{% endfor %}</select>
+      <button type="submit" class="small-button">Filter</button>{% if selected_status %}<a class="clear-filter" href="/projects/{{ project.id }}">Clear</a>{% endif %}
+    </form>
   </div>
+  <div class="table-wrap"><table class="bug-table">
+    <thead><tr><th>Severity</th><th>Finding</th><th>File</th><th>Status</th><th>Assignee</th><th>Attempts</th></tr></thead>
+    <tbody>
+      {% for bug in bugs %}<tr>
+        <td><span class="severity-label"><i class="severity-dot {{ bug.severity }}"></i>{{ bug.severity }}</span></td>
+        <td><a href="/bugs/{{ bug.id }}">{{ 'Logic error (assertion)' if bug.category == 'TestFailure' else bug.category }}</a></td>
+        <td><code>{{ bug.file }}{% if bug.line is not none %}:{{ bug.line }}{% endif %}</code></td>
+        <td><span class="status-chip {{ bug.status }}">{{ 'Needs human' if bug.status == 'fix_failed' else bug.status|replace('_', ' ') }}</span></td>
+        <td>{% if bug.assignee %}<span class="assignee"><span class="initials" aria-label="{{ bug.assignee.name }}">{% for part in bug.assignee.name.split() %}{{ part[0]|upper }}{% endfor %}</span>{{ bug.assignee.name }}</span>{% else %}<span class="muted">Unassigned</span>{% endif %}</td>
+        <td>{{ bug.attempts }}</td>
+      </tr>{% else %}<tr><td class="empty-cell" colspan="6">No findings match this view.</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
 </section>
 {% endblock %}

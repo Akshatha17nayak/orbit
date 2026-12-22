@@ -1,41 +1,60 @@
 {% extends "base.html" %}
 {% block title %}{{ bug.category }} · SecureFix{% endblock %}
 {% block content %}
-<p class="breadcrumb"><a href="/projects">Projects</a> / <a href="/projects/{{ bug.scan.project.id }}">{{ bug.scan.project.name }}</a> / Bug</p>
-<header class="page-heading bug-heading"><div><p class="eyebrow">Bug evidence</p><h1>{{ bug.category }}</h1><p class="muted"><code>{{ bug.file }}{% if bug.line is not none %}:{{ bug.line }}{% endif %}</code> · {{ bug.function or 'Function not specified' }}</p></div><span class="severity {{ bug.severity }}">{{ bug.severity }}</span></header>
-{% if bug.scan.isolation != 'docker' %}<aside class="warning" role="status"><strong>Reduced isolation</strong><span>This scan used {{ bug.scan.isolation }} isolation instead of Docker.</span></aside>{% endif %}
-<section class="status-flow card" aria-label="Bug status">
-  {% for stage in statuses %}<div class="stage {% if stage == bug.status %}current{% endif %} {% if loop.index0 < statuses.index(bug.status) %}complete{% endif %}"><span class="stage-dot"></span><span>{{ stage|replace('_', ' ') }}</span></div>{% endfor %}
-</section>
-<div class="detail-grid">
-  <section class="card detail-card"><p class="eyebrow">Root cause</p><h2>What caused it</h2><div class="prose">{{ bug.root_cause or 'No root cause provided.' }}</div></section>
-  <section class="card detail-card reviewer-note"><p class="eyebrow">Human review</p><h2>Design note</h2><div class="prose">{{ bug.design_note or 'No design note provided.' }}</div></section>
-  <section class="card detail-card"><p class="eyebrow">Evidence before</p><h2>Before the proposed fix</h2><pre class="evidence">{{ bug.evidence_before or 'No before evidence provided.' }}</pre></section>
-  <section class="card detail-card"><p class="eyebrow">Evidence after</p><h2>After the proposed fix</h2><pre class="evidence">{{ bug.evidence_after or 'No after evidence provided.' }}</pre></section>
-  <section class="card detail-card wide"><p class="eyebrow">Proposed change</p><h2>Diff</h2><pre class="diff">{% for line in diff_lines %}<span class="{% if line.startswith('+') and not line.startswith('+++') %}added{% elif line.startswith('-') and not line.startswith('---') %}removed{% endif %}">{{ line }}
-</span>{% else %}<span class="muted">No diff provided.</span>{% endfor %}</pre></section>
-  <section class="card detail-card"><p class="eyebrow">Verification</p><h2>Verification reason</h2><div class="prose">{{ bug.verify_reason or 'No verification reason provided.' }}</div></section>
-  <section class="card detail-card"><p class="eyebrow">Run details</p><h2>Attempts and confidence</h2><dl class="metadata"><div><dt>Attempts</dt><dd>{{ bug.attempts }}</dd></div><div><dt>LLM confidence</dt><dd>{{ '%.0f%%'|format(bug.llm_confidence * 100) if bug.llm_confidence is not none else 'Not provided' }}</dd></div><div><dt>Assignee</dt><dd>{{ bug.assignee.name if bug.assignee else 'Unassigned' }}</dd></div></dl></section>
-  <section class="card detail-card wide decision-card"><p class="eyebrow">Reviewer decision</p><h2>{{ bug.decision }}</h2><p class="prose">{{ bug.decision_comment or 'No decision comment.' }}</p></section>
-</div>
-<section class="card action-card">
-  <p class="eyebrow">Fix file</p><h2>Review the proposed patch</h2>
-  {% if current_user.role in ['lead', 'senior'] or (current_user.role == 'junior' and bug.assignee_id == current_user.id) %}<a class="download-link" href="/bugs/{{ bug.id }}/fix.md">Download fix.md</a>{% endif %}
-</section>
-{% if current_user.role in ['lead', 'senior'] %}
-<section class="card action-card"><p class="eyebrow">Reviewer actions</p><h2>Assign and decide</h2>
-  <div class="action-grid">
-    <form method="post" action="/bugs/{{ bug.id }}/assign">
-      <label for="assignee_id">Assign to a junior</label>
-      <select id="assignee_id" name="assignee_id" required><option value="">Choose a junior</option>{% for junior in juniors %}<option value="{{ junior.id }}" {% if bug.assignee_id == junior.id %}selected{% endif %}>{{ junior.name }} ({{ junior.email }})</option>{% endfor %}</select>
-      <button type="submit">Save assignment</button>
-    </form>
-    <form method="post" action="/bugs/{{ bug.id }}/decision">
-      <label for="comment">Decision comment</label>
-      <textarea id="comment" name="comment" rows="3" placeholder="Required when rejecting a fix">{{ bug.decision_comment or '' }}</textarea>
-      <div class="button-row"><button type="submit" name="decision" value="approved">Approve</button><button class="reject-button" type="submit" name="decision" value="rejected">Reject</button></div>
-    </form>
+<p class="breadcrumb"><a href="/projects">Projects</a> / <a href="/projects/{{ bug.scan.project.id }}">{{ bug.scan.project.name }}</a> / Finding</p>
+<header class="review-header">
+  <div class="review-title"><p class="eyebrow">Code review · {{ bug.function or 'Function not specified' }}</p><h1>{{ bug.category }} <span class="title-location">{{ bug.file }}{% if bug.line is not none %}:{{ bug.line }}{% endif %}</span></h1>
+    <div class="pill-row"><span class="severity {{ bug.severity }}">{{ bug.severity }}</span><span class="status-chip {{ bug.status }}">{{ 'Needs human' if bug.status == 'fix_failed' else bug.status|replace('_', ' ') }}</span></div>
   </div>
-</section>
-{% endif %}
+  <div class="review-actions">
+    {% if current_user.role in ['lead', 'senior'] %}
+      <form method="post" action="/bugs/{{ bug.id }}/decision"><button class="approve-button" type="submit" name="decision" value="approved">Approve</button></form>
+      <form method="post" action="/bugs/{{ bug.id }}/decision" class="reject-form"><input type="hidden" name="decision" value="rejected"><input type="text" name="comment" aria-label="Rejection comment" placeholder="Why reject?" required><button class="reject-button" type="submit">Reject</button></form>
+      <form method="post" action="/bugs/{{ bug.id }}/assign" class="assign-form"><label class="visually-hidden" for="assignee_id">Assign to a junior</label><select id="assignee_id" name="assignee_id" required><option value="">Assign to…</option>{% for junior in juniors %}<option value="{{ junior.id }}" {% if bug.assignee_id == junior.id %}selected{% endif %}>{{ junior.name }}</option>{% endfor %}</select><button class="secondary-button" type="submit">Assign</button></form>
+    {% endif %}
+    {% if current_user.role in ['lead', 'senior'] or (current_user.role == 'junior' and bug.assignee_id == current_user.id) %}<a class="download-link" href="/bugs/{{ bug.id }}/fix.md"><span aria-hidden="true">↓</span> fix.md</a>{% endif %}
+  </div>
+</header>
+{% if bug.scan.isolation != 'docker' %}<aside class="warning" role="status"><strong>Reduced isolation</strong><span>This scan used {{ bug.scan.isolation }} isolation instead of Docker.</span></aside>{% endif %}
+
+<div class="review-layout">
+  <aside class="review-sidebar">
+    <section class="card tldr-card" aria-label="Quick review summary">
+      <p class="eyebrow">Quick review</p><h2>TL;DR</h2>
+      <ol class="tldr-list">
+        <li><span class="tldr-step">1</span><span><strong>What broke</strong><br>{{ bug.category }} · {{ bug.file }}{% if bug.line is not none %}:{{ bug.line }}{% endif %}</span></li>
+        <li><span class="tldr-step">2</span><span><strong>Likely introduced by</strong><br>{% if suspect_commit %}<code>{{ suspect_commit.sha }}</code> · {{ suspect_commit.subject }} · {{ suspect_commit.age }}{% else %}No blame data available{% endif %}</span></li>
+        <li><span class="tldr-step">3</span><span><strong>Proposed change</strong><br>{{ diff_size.added }} additions · {{ diff_size.removed }} removals</span></li>
+        <li><span class="tldr-step">4</span><span><strong>Evidence it works</strong>{% if bug.status == 'test_verified' %}<ul class="tldr-check"><li>✓ Failing test reproduced</li><li>✓ Patch applied to a copy</li><li>✓ Target test passes</li><li>✓ No new failures</li></ul>{% elif bug.status == 'fix_failed' %}<br><span class="tldr-failed">× {{ bug.verify_reason or 'Verification failed' }}</span>{% elif bug.status == 'detected' %}<br>Static finding; not run{% else %}<br>{{ bug.verify_reason or 'Not verified yet' }}{% endif %}</span></li>
+        <li><span class="tldr-step">5</span><span><strong>Risk</strong><br><span class="risk-pill {{ bug.risk or 'unset' }}">{{ bug.risk or 'Not assessed' }}</span></span></li>
+      </ol>
+      <div class="action-banner">{{ bug.recommended_action or 'No recommended action recorded.' }}</div>
+      {% if policy_findings %}<ul class="policy-list" aria-label="Policy findings">{% for finding in policy_findings %}<li>{{ finding }}</li>{% endfor %}</ul>{% else %}<p class="muted policy-empty">No policy findings recorded.</p>{% endif %}
+      <div class="tldr-meta">{% if bug.time_to_fix_s is not none %}<span>Time to verified fix: {{ '%.2f'|format(bug.time_to_fix_s) }} s</span>{% endif %}{% if bug.from_cache %}<span>Replayed from cache</span>{% endif %}</div>
+    </section>
+    <section class="card summary-panel"><p class="eyebrow">Summary</p><h2>Root cause</h2><div class="prose">{{ bug.root_cause or 'No root cause provided.' }}</div></section>
+    <section class="human-decision reviewer-note"><div class="decision-icon" aria-hidden="true">!</div><div><p class="eyebrow">Decision for a human</p><h2>Review the design choice</h2><div class="prose">{{ bug.design_note or 'No design note provided.' }}</div></div></section>
+    <section class="card checklist-panel"><p class="eyebrow">Verification checklist</p><h2>What the run established</h2>
+      {% if bug.status == 'test_verified' %}
+        <ul class="check-list"><li><span>✓</span>Failing test reproduced</li><li><span>✓</span>Patch applied to a copy</li><li><span>✓</span>Target test now passes</li><li><span>✓</span>No new failures</li></ul>
+      {% elif bug.status == 'fix_failed' %}
+        <p class="verification-failed"><span aria-hidden="true">×</span><strong>Verification failed</strong></p><p class="prose">{{ bug.verify_reason or 'No verification reason provided.' }}</p>
+      {% elif bug.status == 'detected' %}
+        <p class="static-note">Static finding, not run.</p>
+      {% else %}
+        <p class="prose">{{ bug.verify_reason or 'Verification has not completed.' }}</p>
+      {% endif %}
+    </section>
+    <section class="card run-panel"><p class="eyebrow">Run details</p><dl class="metadata"><div><dt>Attempts</dt><dd>{{ bug.attempts }}</dd></div><div><dt>LLM confidence</dt><dd>{{ '%.0f%%'|format(bug.llm_confidence * 100) if bug.llm_confidence is not none else 'Not provided' }}</dd></div><div><dt>Assignee</dt><dd>{{ bug.assignee.name if bug.assignee else 'Unassigned' }}</dd></div><div><dt>Review decision</dt><dd>{{ bug.decision }}</dd></div></dl>{% if bug.decision_comment %}<p class="decision-comment">{{ bug.decision_comment }}</p>{% endif %}</section>
+    <details class="card evidence-details"><summary>Evidence before</summary><pre class="evidence">{{ bug.evidence_before or 'No before evidence provided.' }}</pre></details>
+    <details class="card evidence-details"><summary>Evidence after</summary><pre class="evidence">{{ bug.evidence_after or 'No after evidence provided.' }}</pre></details>
+  </aside>
+
+  <section class="card diff-panel"><div class="diff-heading"><div><p class="eyebrow">Proposed patch</p><h2>Suggested code change</h2></div><span class="diff-language">Unified diff</span></div>
+    <div class="diff-viewer" role="region" aria-label="Suggested code change" tabindex="0">
+      {% for row in bug.diff|unified_diff %}<div class="{% if row.kind in ['added', 'removed'] %}{{ row.kind }}{% else %}diff-row {{ row.kind }}{% endif %}"><span class="line-number old-number">{{ row.old }}</span><span class="line-number new-number">{{ row.new }}</span><span class="diff-marker">{% if row.kind == 'added' %}+{% elif row.kind == 'removed' %}−{% elif row.kind == 'context' %} {% endif %}</span><code>{{ row.text }}</code></div>{% else %}<p class="no-diff">No suggested diff is available for this finding.</p>{% endfor %}
+    </div>
+    <div class="diff-footer"><span>Verification reason</span><p>{{ bug.verify_reason or 'No verification reason provided.' }}</p></div>
+  </section>
+</div>
 {% endblock %}

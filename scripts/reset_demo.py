@@ -12,7 +12,14 @@ DATABASE = ROOT / "server" / "securefix.db"
 def _validate_pristine(source: Path, destination: Path) -> None:
     if not source.is_dir():
         raise FileNotFoundError(f"Pristine demo directory not found: {source}")
-    required = (source / "main.py", source / "shop" / "cart.py", source / "tests")
+    required = (
+        source / "main.py",
+        source / "shop" / "cart.py",
+        source / "shop" / "orders.py",
+        source / "shop" / "settings.py",
+        source / "tests",
+        source / "tests" / "test_orders.py",
+    )
     missing = [path for path in required if not path.exists()]
     if missing:
         raise FileNotFoundError(

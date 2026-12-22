@@ -126,6 +126,82 @@ def test_pipeline_no_verify_keeps_fix_generated(monkeypatch, tmp_path: Path):
     assert report["summary"]["test_verified"] == 0
 
 
+def test_pipeline_policy_block_skips_verification_and_records_review_data(
+    monkeypatch, tmp_path: Path
+):
+    project = tmp_path / "proj"
+    project.mkdir()
+    junit = _fake_junit(tmp_path)
+
+    monkeypatch.setattr(
+        pipeline_mod,
+        "run_tests",
+        lambda directory: RunResult(1, "out", "", junit, False, "reduced"),
+    )
+    monkeypatch.setattr(pipeline_mod, "_scan_static_safe", _no_static_findings)
+    monkeypatch.setattr(
+        pipeline_mod,
+        "propose_fix",
+        lambda bug, directory, extra_hint="": SimpleNamespace(
+            root_cause="unsafe test edit",
+            severity="high",
+            confidence=0.9,
+            edits=[{"file": "tests/test_calc.py", "old": "a", "new": "b"}],
+            design_note="",
+            from_cache=True,
+        ),
+    )
+    monkeypatch.setattr(
+        pipeline_mod,
+        "verify_fix",
+        lambda *args: pytest.fail("blocked proposals must skip verification"),
+    )
+
+    report = pipeline_mod.scan_project(str(project))
+    bug = report["bugs"][0]
+    assert bug["status"] == "fix_failed"
+    assert bug["verify_reason"].startswith("blocked by safety policy:")
+    assert bug["risk"] == "high"
+    assert bug["recommended_action"] == "Wake a human: automation cannot be trusted here"
+    assert bug["policy_findings"]
+    assert bug["from_cache"] is True
+    assert bug["time_to_fix_s"] is None
+
+
+def test_pipeline_blames_original_project_directory(monkeypatch, tmp_path: Path):
+    project = tmp_path / "proj"
+    project.mkdir()
+    junit = _fake_junit(tmp_path)
+    observed: list[tuple[str, str, int]] = []
+
+    monkeypatch.setattr(
+        pipeline_mod,
+        "run_tests",
+        lambda directory: RunResult(1, "out", "", junit, False, "reduced"),
+    )
+    monkeypatch.setattr(pipeline_mod, "_scan_static_safe", _no_static_findings)
+    monkeypatch.setattr(
+        pipeline_mod,
+        "suspect_commit",
+        lambda directory, file, line: observed.append((directory, file, line)) or {"sha": "abc1234"},
+    )
+    monkeypatch.setattr(
+        pipeline_mod,
+        "propose_fix",
+        lambda bug, directory, extra_hint="": _proposal(bug, directory),
+    )
+    monkeypatch.setattr(
+        pipeline_mod,
+        "verify_fix",
+        lambda *args: VerifyResult(True, "verified", "ok", "diff"),
+    )
+
+    report = pipeline_mod.scan_project(str(project))
+    assert observed
+    assert all(entry[0] == str(project.resolve()) for entry in observed)
+    assert all(bug["suspect_commit"] == {"sha": "abc1234"} for bug in report["bugs"])
+
+
 def test_pipeline_counts_static_findings(monkeypatch, tmp_path: Path):
     project = tmp_path / "proj"
     project.mkdir()

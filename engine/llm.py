@@ -11,6 +11,15 @@ load_dotenv()
 
 CACHE_DIR = Path(".llm_cache")
 
+
+class _Completion(str):
+    """String-compatible response carrying replay-cache provenance."""
+
+    def __new__(cls, content: str, from_cache: bool):
+        value = super().__new__(cls, content)
+        value.from_cache = from_cache
+        return value
+
 _DEFAULT_BASE_URLS = {
     "gemini": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
     "openrouter": "https://openrouter.ai/api/v1/chat/completions",
@@ -92,9 +101,9 @@ def complete(system: str, user: str) -> str:
     cache_disabled = os.environ.get("LLM_CACHE", "").strip().lower() == "off"
 
     if not cache_disabled and cache_path.exists():
-        return cache_path.read_text(encoding="utf-8")
+        return _Completion(cache_path.read_text(encoding="utf-8"), True)
 
     reply = _call_provider(system, user)
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     cache_path.write_text(reply, encoding="utf-8")
-    return reply
+    return _Completion(reply, False)

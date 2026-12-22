@@ -1,8 +1,10 @@
 import hashlib
+import json
 import os
 from datetime import datetime, timezone
 from importlib import import_module
 from pathlib import Path
+import re
 from urllib.parse import parse_qs
 from uuid import UUID
 
@@ -33,6 +35,46 @@ templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent / "tem
 MAX_REPORT_BYTES = 2 * 1024 * 1024
 
 
+def _parse_unified_diff(diff: str) -> list[dict[str, object]]:
+    """Split unified diff text into display rows with old/new line numbers."""
+    rows: list[dict[str, object]] = []
+    old_line: int | None = None
+    new_line: int | None = None
+    hunk = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+    for text in diff.splitlines():
+        match = hunk.match(text)
+        if match:
+            old_line, new_line = int(match.group(1)), int(match.group(2))
+            rows.append({"kind": "hunk", "old": "", "new": "", "text": text})
+        elif old_line is None and (
+            text.startswith("+++")
+            or text.startswith("---")
+            or text.startswith("diff ")
+            or text.startswith("index ")
+        ):
+            rows.append({"kind": "meta", "old": "", "new": "", "text": text})
+        elif text.startswith("+") and not text.startswith("+++"):
+            rows.append({"kind": "added", "old": "", "new": new_line if new_line is not None else "", "text": text[1:]})
+            if new_line is not None:
+                new_line += 1
+        elif text.startswith("-") and not text.startswith("---"):
+            rows.append({"kind": "removed", "old": old_line if old_line is not None else "", "new": "", "text": text[1:]})
+            if old_line is not None:
+                old_line += 1
+        elif text.startswith("\\"):
+            rows.append({"kind": "meta", "old": "", "new": "", "text": text})
+        else:
+            rows.append({"kind": "context", "old": old_line if old_line is not None else "", "new": new_line if new_line is not None else "", "text": text[1:] if text.startswith(" ") else text})
+            if old_line is not None:
+                old_line += 1
+            if new_line is not None:
+                new_line += 1
+    return rows
+
+
+templates.env.filters["unified_diff"] = _parse_unified_diff
+
+
 class ReportBug(BaseModel):
     model_config = ConfigDict(extra="ignore", strict=True)
 
@@ -54,6 +96,12 @@ class ReportBug(BaseModel):
     verify_reason: str = ""
     attempts: int = 0
     llm_confidence: float | None = None
+    risk: str | None = None
+    recommended_action: str | None = None
+    policy_findings: list[str] | None = None
+    suspect_commit: dict | None = None
+    time_to_fix_s: float | None = Field(default=None, ge=0)
+    from_cache: bool | None = None
 
 
 class IngestReport(BaseModel):
@@ -85,6 +133,16 @@ def _flash(request: Request, message: str, category: str = "info") -> None:
         messages = []
     messages.append({"message": message, "category": category})
     request.session["_flash"] = messages
+
+
+def _parse_json_text(value: str | None, expected_type: type):
+    if not value:
+        return expected_type()
+    try:
+        parsed = json.loads(value)
+    except (TypeError, json.JSONDecodeError):
+        return expected_type()
+    return parsed if isinstance(parsed, expected_type) else expected_type()
 
 
 @app.get("/")
@@ -214,6 +272,23 @@ def project_detail_page(
         bugs_query = bugs_query.where(Bug.status == status)
     bugs = db.scalars(bugs_query).all()
 
+    summary_query = (
+        select(Bug)
+        .join(Scan, Scan.id == Bug.scan_id)
+        .where(Scan.project_id == project.id)
+    )
+    if current_user.role == "junior":
+        summary_query = summary_query.where(Bug.assignee_id == current_user.id)
+    summary_bugs = db.scalars(summary_query).all()
+    latest_scan = db.scalar(
+        select(Scan)
+        .where(Scan.project_id == project.id)
+        .order_by(Scan.started_at.desc(), Scan.id.desc())
+        .limit(1)
+    )
+    severity_order = {"high": 0, "medium": 1, "low": 2}
+    bugs.sort(key=lambda item: (severity_order.get(item.severity, 3), item.status != "fix_failed"))
+
     return templates.TemplateResponse(
         request=request,
         name="project_detail.html",
@@ -221,6 +296,8 @@ def project_detail_page(
             "current_user": current_user,
             "project": project,
             "bugs": bugs,
+            "summary_bugs": summary_bugs,
+            "latest_scan": latest_scan,
             "statuses": BUG_STATUSES,
             "selected_status": status or "",
             "flash_messages": _take_flash_messages(request),
@@ -247,6 +324,10 @@ def bug_detail_page(
         raise HTTPException(status_code=403, detail="This bug is not assigned to you")
 
     diff_lines = bug.diff.splitlines()
+    diff_size = {
+        "added": sum(1 for line in diff_lines if line.startswith("+") and not line.startswith("+++")),
+        "removed": sum(1 for line in diff_lines if line.startswith("-") and not line.startswith("---")),
+    }
     juniors = []
     if current_user.role in {"lead", "senior"}:
         juniors = db.scalars(
@@ -263,8 +344,10 @@ def bug_detail_page(
         context={
             "current_user": current_user,
             "bug": bug,
+            "diff_size": diff_size,
+            "policy_findings": _parse_json_text(bug.policy_findings, list),
+            "suspect_commit": _parse_json_text(bug.suspect_commit, dict),
             "statuses": BUG_STATUSES,
-            "diff_lines": diff_lines,
             "juniors": juniors,
             "flash_messages": _take_flash_messages(request),
         },
@@ -378,6 +461,12 @@ def _fix_report_dict(bug: Bug) -> dict:
                 "verify_reason": bug.verify_reason,
                 "attempts": bug.attempts,
                 "llm_confidence": bug.llm_confidence,
+                "risk": bug.risk,
+                "recommended_action": bug.recommended_action,
+                "policy_findings": _parse_json_text(bug.policy_findings, list),
+                "suspect_commit": _parse_json_text(bug.suspect_commit, dict),
+                "time_to_fix_s": bug.time_to_fix_s,
+                "from_cache": bug.from_cache,
             }
         ],
     }
@@ -518,6 +607,16 @@ async def ingest_report(
             verify_reason=bug.verify_reason,
             attempts=bug.attempts,
             llm_confidence=bug.llm_confidence,
+            risk=bug.risk,
+            recommended_action=bug.recommended_action,
+            policy_findings=(
+                json.dumps(bug.policy_findings) if bug.policy_findings is not None else None
+            ),
+            suspect_commit=(
+                json.dumps(bug.suspect_commit) if bug.suspect_commit is not None else None
+            ),
+            time_to_fix_s=bug.time_to_fix_s,
+            from_cache=bug.from_cache,
             assignee_id=None,
             decision="none",
         )

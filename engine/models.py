@@ -23,6 +23,12 @@ class Bug:
     verify_reason: str = ""
     attempts: int = 0
     llm_confidence: float = 0.0
+    risk: str | None = None
+    recommended_action: str | None = None
+    policy_findings: list[str] = field(default_factory=list)
+    time_to_fix_s: float | None = None
+    from_cache: bool | None = None
+    suspect_commit: dict | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
